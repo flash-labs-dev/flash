@@ -38,7 +38,7 @@ import { BatchReservations } from '../shared/batchReservations'
 import { DEFAULT_AUDIO_LANES, DEFAULT_AUDIO_TRACKS, type AudioLanesSetting, type AudioTrackId, type AudioTracksSetting } from '../shared/audioLanes'
 import { decideAutostart } from '../shared/autostart'
 import { clipPathFromUrl, captureCommand, isLinuxInfrastructure, type CaptureCommand } from '../shared/platform'
-import { FEEDBACK_ENDPOINT, validateFeedback } from '../shared/feedback'
+import { buildFeedbackPayload, FEEDBACK_ENDPOINT } from '../shared/feedback'
 import { SHARE_DAYS, SHARE_MAX_BYTES,SHARE_ORIGIN, SHARE_UPLOAD_ENDPOINT, checkShareSize, decideSharePreparation, parseFlashLink, shareExportMaxBytes, shareUrlFromPath, type FlashLink } from '../shared/shareLink'
 import { countMp4AudioTracks } from './mp4AudioTracks'
 import { validTrimRange } from '../shared/editor'
@@ -2187,19 +2187,19 @@ function setupIPC() {
     }
     return activeClipsFolder()
   })
-  ipcMain.handle('send-feedback', async (_event, message: unknown) => {
-    if (validateFeedback(message) !== null) return { ok: false, error: 'failed' as const }
+  ipcMain.handle('send-feedback', async (_event, message: unknown, replyContact: unknown) => {
+    const payload = buildFeedbackPayload(message, replyContact, {
+      version: app.getVersion(),
+      os: `${process.platform} ${release()}`,
+    })
+    if (payload === null) return { ok: false, error: 'failed' as const }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 10_000)
     try {
       const response = await net.fetch(FEEDBACK_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: (message as string).trim(),
-          version: app.getVersion(),
-          os: `${process.platform} ${release()}`,
-        }),
+        body: JSON.stringify(payload),
         signal: controller.signal,
       })
       if (response.status === 204) return { ok: true }

@@ -2,6 +2,7 @@
 """Flash home-server receiver. Stdlib only.
 
 POST /flash-feedback  JSON {"message": str, "version": str, "os": str}
+  Optional replyContact: {"channel": "email" | "discord" | "telegram", "handle": str}.
   Each accepted message is written as one markdown file in INBOX_DIR.
   Guards: 4 KB body cap, 2000 char message cap, per-IP and global rate limits.
 
@@ -22,6 +23,7 @@ import re
 import secrets
 import threading
 import time
+import unicodedata
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +33,7 @@ CLIPS_DIR = os.environ.get("CLIPS_DIR", "/data/clips")
 PORT = int(os.environ.get("PORT", "8796"))
 MAX_BODY = 4096
 MAX_MESSAGE = 2000
+MAX_CONTACT_HANDLE = 254
 PER_IP_PER_HOUR = 5
 GLOBAL_PER_HOUR = 100
 PATH = "/flash-feedback"
@@ -248,6 +251,23 @@ class Handler(BaseHTTPRequestHandler):
         message = clean(data.get("message"), MAX_MESSAGE, multiline=True)
         if len(message) < 3:
             return self.reply(400)
+        contact_metadata = ""
+        if "replyContact" in data:
+            contact = data["replyContact"]
+            if not isinstance(contact, dict):
+                return self.reply(400)
+            channel, handle = contact.get("channel"), contact.get("handle")
+            if channel not in ("email", "discord", "telegram") or not isinstance(handle, str):
+                return self.reply(400)
+            if any(unicodedata.category(char) in ("Cc", "Cf", "Cs", "Zl", "Zp") or char in "\ufffe\uffff"
+                   for char in handle):
+                return self.reply(400)
+            handle = handle.strip()
+            if not 1 <= len(handle) <= MAX_CONTACT_HANDLE:
+                return self.reply(400)
+            # Quoted scalars keep user input from becoming front matter syntax.
+            contact_metadata = "reply_contact_channel: %s\nreply_contact_handle: %s\n" % (
+                json.dumps(channel), json.dumps(handle, ensure_ascii=False))
         if not allowed(ip):
             return self.reply(429)
         version = clean(data.get("version"), 32)
@@ -255,10 +275,10 @@ class Handler(BaseHTTPRequestHandler):
         now = datetime.now()
         name = "%s_%s.md" % (now.strftime("%Y-%m-%d_%H-%M-%S"), os.urandom(3).hex())
         os.makedirs(INBOX_DIR, exist_ok=True)
-        body = "---\nreceived: %s\nversion: %s\nos: %s\n---\n\n%s\n" % (
-            now.isoformat(timespec="seconds"), version, osname, message)
+        body = "---\nreceived: %s\nversion: %s\nos: %s\n%s---\n\n%s\n" % (
+            now.isoformat(timespec="seconds"), version, osname, contact_metadata, message)
         tmp = os.path.join(INBOX_DIR, "." + name)
-        with open(tmp, "w", encoding="utf-8") as f:
+        with open(tmp, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
             f.write(body)
         os.replace(tmp, os.path.join(INBOX_DIR, name))
         self.reply(204)
