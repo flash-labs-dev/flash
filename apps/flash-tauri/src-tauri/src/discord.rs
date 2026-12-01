@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The Discord application whose name and art the presence shows.
-/// shortcut: set at build time (FLASH_DISCORD_CLIENT_ID) until the project has one.
-pub const CLIENT_ID: Option<&str> = option_env!("FLASH_DISCORD_CLIENT_ID");
+/// Flash's Discord app (the id is public); FLASH_DISCORD_CLIENT_ID overrides it at build time.
+pub const CLIENT_ID: Option<&str> = Some(match option_env!("FLASH_DISCORD_CLIENT_ID") { Some(id) => id, None => "1575691762461315102" });
 
 fn frame(op: u32, payload: &Value) -> Vec<u8> {
     let body = payload.to_string().into_bytes();
