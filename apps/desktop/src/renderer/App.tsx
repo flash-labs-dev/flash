@@ -238,7 +238,7 @@ export default function App() {
   const [storage, setStorage] = useState({ used: 0, clips: 0 })
   const [settings, setSettings] = useState<Settings>({
     clipsFolder: '', theme: DEFAULT_THEME, hotkey: 'F8', hotkeyShort: 'Shift+F8', screenshotHotkey: 'F9', markHotkey: '',
-    shortClipSeconds: 15, displayId: 0, overlay: true, overlayPosition: 'top-left',
+    shortClipSeconds: 15, displayId: 0, overlay: true, overlayPosition: 'top-left', recap: true, recapPosition: 'top-right',
     voiceEnabled: false, voicePhrase: '', voiceRawFloor: 0.5, voiceCooldownMs: 3000,
     quality: '1080p 60fps', bufferLength: 30,
     audioCapture: true, audioTracks: DEFAULT_AUDIO_TRACKS, audioLanes: DEFAULT_AUDIO_LANES, micDeviceId: '', autoSave: true, notifications: true, autoDeleteDays: 0,
