@@ -26,6 +26,8 @@ export interface Settings {
   displayId: number
   overlay: boolean
   overlayPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+  recap: boolean
+  recapPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
   quality: string
   bufferLength: number
   audioCapture: boolean
@@ -109,6 +111,13 @@ function useClipStill(filePath: string | undefined): string | null {
 }
 
 const SECTIONS = ['Appearance', 'Capture', 'Voice', 'Games', 'Overlay', 'Storage'] as const
+
+const CORNERS = [
+  { value: 'top-left', label: 'Top left' },
+  { value: 'top-right', label: 'Top right' },
+  { value: 'bottom-left', label: 'Bottom left' },
+  { value: 'bottom-right', label: 'Bottom right' },
+]
 
 // ── Pieces ────────────────────────────────────────────────────────────────────
 
@@ -673,12 +682,22 @@ export function SettingsView({ previewClip, settings, onChange, storage, encoder
                   value={settings.overlayPosition}
                   onChange={overlayPosition => onChange({ overlayPosition: overlayPosition as Settings['overlayPosition'] })}
                   width={150}
-                  options={[
-                    { value: 'top-left', label: 'Top left' },
-                    { value: 'top-right', label: 'Top right' },
-                    { value: 'bottom-left', label: 'Bottom left' },
-                    { value: 'bottom-right', label: 'Bottom right' },
-                  ]}
+                  options={CORNERS}
+                />
+              </Row>
+            )}
+            <Row label="End-of-match recap"
+              hint="A card with your result, stats and the match's first clip for 5 seconds when a match ends. CS2, League of Legends and Rocket League report the match end themselves; other games get a recap when they close. Hover the card to keep it open.">
+              <Toggle label="End-of-match recap" on={settings.recap} onChange={() => onChange({ recap: !settings.recap })} />
+            </Row>
+            {settings.recap && (
+              <Row label="Recap corner"
+                hint={settings.overlay && settings.recapPosition === settings.overlayPosition ? 'Stacks under the overlay in the same corner.' : undefined}>
+                <Dropdown label="Recap corner"
+                  value={settings.recapPosition}
+                  onChange={recapPosition => onChange({ recapPosition: recapPosition as Settings['recapPosition'] })}
+                  width={150}
+                  options={CORNERS}
                 />
               </Row>
             )}

@@ -161,6 +161,10 @@ contextBridge.exposeInMainWorld('flash', {
   onNavigate: (callback: (page: string) => void) => {
     return subscribe('navigate', callback)
   },
+  // The recap card's Open in library: show only that game's clips.
+  onShowGameClips: (callback: (game: string) => void) => {
+    return subscribe('show-game-clips', callback)
+  },
 
   // Sound
   onPlayClipSound: (callback: (soundPath: string) => void) => {
@@ -263,6 +267,7 @@ export type FlashAPI = {
   pickClipsFolder: () => Promise<string | null>
   sendFeedback: (message: string, replyContact?: FeedbackReplyContact) => Promise<{ ok: boolean; error?: 'rate-limited' | 'failed' }>
   onNavigate: (callback: (page: string) => void) => () => void
+  onShowGameClips: (callback: (game: string) => void) => () => void
   onPlayClipSound: (callback: (soundPath: string) => void) => () => void
   getCurrentGame: () => Promise<string | null>
   onGameDetected: (callback: (game: string | null) => void) => () => void

@@ -67,7 +67,7 @@ assert.deepEqual(defaults, defaultsCopy)
 
 const settings = {
   quality: '1080p 60fps', bufferLength: 30, shortClipSeconds: 15,
-  autoDeleteDays: 0, theme: 'blood', overlayPosition: 'top-left',
+  autoDeleteDays: 0, theme: 'blood', overlayPosition: 'top-left', recap: true, recapPosition: 'top-right',
   hotkey: 'F8', hotkeyShort: 'Shift+F8', screenshotHotkey: 'F9', markHotkey: '', perGame: {}, audioTracks: DEFAULT_AUDIO_TRACKS,
 }
 assert.deepEqual(sanitise(settings, {}), {})
@@ -108,6 +108,12 @@ for (const overlayPosition of ['top-left', 'top-right', 'bottom-left', 'bottom-r
   assert.equal(sanitise(settings, { overlayPosition }).overlayPosition, overlayPosition)
 }
 assert.deepEqual(sanitise(settings, { overlayPosition: 'center' }), {})
+for (const recapPosition of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) {
+  assert.equal(sanitise(settings, { recapPosition }).recapPosition, recapPosition)
+}
+for (const recapPosition of ['center', '', null, 3]) assert.deepEqual(sanitise(settings, { recapPosition }), {})
+assert.deepEqual(sanitise(settings, { recap: false }), { recap: false })
+assert.deepEqual(sanitise(settings, { recap: 'no' }), {})
 for (const key of ['hotkey', 'hotkeyShort', 'screenshotHotkey']) {
   assert.deepEqual(sanitise(settings, { [key]: 'Ctrl+F9' }), { [key]: 'Ctrl+F9' })
   for (const value of ['', '  ']) assert.deepEqual(sanitise(settings, { [key]: value }), { [key]: '' })

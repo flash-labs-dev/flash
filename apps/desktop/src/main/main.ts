@@ -13,7 +13,9 @@ import { Readable } from 'stream'
 import { pathToFileURL } from 'url'
 import { createHash, randomBytes, randomUUID } from 'crypto'
 import { open as openFile, readFile, statfs } from 'fs/promises'
-import { toastHtml, overlayHtml, cornerBounds } from '../shared/windowTemplates'
+import { toastHtml, overlayHtml, cornerBounds, recapHtml, recapBounds, type RecapCard } from '../shared/windowTemplates'
+import type { MatchEnd } from '../shared/matchWatch'
+import { createMatchWatchers } from './matchWatchers'
 
 import { byteRange } from '../shared/byteRange'
 import { createClipDeletion, type DeleteResult } from '../shared/clipDeletion'
@@ -42,7 +44,7 @@ import { clipPathFromUrl, captureCommand, isLinuxInfrastructure, type CaptureCom
 import { buildFeedbackPayload, FEEDBACK_ENDPOINT } from '../shared/feedback'
 import { SHARE_DAYS, SHARE_MAX_BYTES,SHARE_ORIGIN, SHARE_UPLOAD_ENDPOINT, checkShareSize, decideSharePreparation, parseFlashLink, shareExportMaxBytes, shareUrlFromPath, type FlashLink } from '../shared/shareLink'
 import { countMp4AudioTracks } from './mp4AudioTracks'
-import { validTrimRange } from '../shared/editor'
+import { clipUrl, validTrimRange } from '../shared/editor'
 import { getUpdateState, installUpdateNow, startAutoUpdate } from './updater'
 import { linuxAutostartEnabled, setLinuxAutostart, linuxProcessSnapshot } from './linux'
 import { recordCrash } from '../shared/crashLog'
@@ -93,6 +95,10 @@ const DEFAULTS = {
   overlay: !(process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'wayland'),
   portalRestoreToken: '',
   overlayPosition: 'top-left' as 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right',
+  // End-of-match recap card. Its corner is separate from the REC pill's so the
+  // two can sit apart; in the same corner the card stacks under the pill.
+  recap: !(process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'wayland'),
+  recapPosition: 'top-right' as 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right',
   quality: '1080p 60fps',
   bufferLength: 30,
   audioCapture: true,
@@ -1070,6 +1076,8 @@ function onClipSaved(clip: { path: string; duration: number }, game: string, sav
   // The clip is already on disk; a toast that fails to draw must not turn a
   // successful save into a reported error.
   try { showClipNotification(clip.duration) } catch (error) { console.warn('Could not show the clip toast', error) }
+  // The boundary probe evaluates this handler by itself, without the recap.
+  if (typeof noteRecapClip === 'function') noteRecapClip(game, clip.path)
   playClipSound()
   mainWindow?.webContents.send('clip-saved-refresh')
   // The boundary probe evaluates this save handler by itself.
@@ -1312,7 +1320,7 @@ function loadGameDb() {
 // a game only has to be identified once.
 const learnedGames = (): Record<string, string> => settings.learnedGames ?? {}
 
-type DetectedGame = { name: string; pid: number; exe: string }
+type DetectedGame = { name: string; pid: number; exe: string; path?: string }
 
 // One native call, no child processes.
 //
@@ -1342,7 +1350,7 @@ function detectKnownGame(processes: ProcessEntry[], foregroundPid: number): Dete
     // javaw.exe runs any Java app, so only a versioned Minecraft window counts.
     const minecraft = exe === 'javaw.exe' && /^Minecraft(?!.*Launcher).*\b(\d+\.\d+|\d\dw\d\d[a-z])/i.test(process.windowTitle)
     const name = learned[exe] ?? (minecraft ? 'Minecraft (Java)' : GAME_DB[exe])
-    if (name)matches.push({ name, pid: process.pid, exe: process.exe })
+    if (name)matches.push({ name, pid: process.pid, exe: process.exe, path: process.path })
   }
   if (!matches.length) return null
   if (matches.length === 1) return matches[0]
@@ -1366,7 +1374,7 @@ function detectCurrentGame(current: ProcessSnapshot | null = snapshot()): Detect
   if (process.platform === 'linux') {
     const game = current.processes.filter(p => p.steamAppId && !isLinuxInfrastructure(p.exe) && !ignoredExecutables.has(p.exe.toLowerCase()))
       .sort((a, b) => b.workingSet - a.workingSet)[0]
-    return game ? { name: `Steam ${game.steamAppId}`, pid: game.pid, exe: game.exe } : null
+    return game ? { name: `Steam ${game.steamAppId}`, pid: game.pid, exe: game.exe, path: game.path } : null
   }
   return null
 }
@@ -1383,6 +1391,9 @@ function startGameDetection() {
     // compare against null explicitly - otherwise every idle poll counted as a
     // change and re-applied capture settings, resetting the replay buffer.
     if ((game?.name ?? null) !== currentGame || (game && game.pid !== currentGamePid)) {
+      // Before currentGame moves on: a closed game gets its session recap.
+      // (The detection probe runs this poll without the recap code.)
+      if (typeof recapDetectedGame === 'function') recapDetectedGame(currentGame, game)
       currentGame = game?.name ?? null
       currentGamePid = game?.pid ?? 0
       if (game) {
@@ -1706,6 +1717,123 @@ function updateOverlay(saving?: boolean) {
   // Only worth showing while a game is up — a permanent desktop badge is clutter.
   const state = { visible: !!currentGame || overlaySaving, recording: isRecording, game: currentGame, saving: overlaySaving }
   overlayWindow.webContents.executeJavaScript(`window.setState(${JSON.stringify(state)})`).catch(() => {})
+}
+
+// ── End-of-match recap ────────────────────────────────────────────────────────
+
+// What the card counts: clips and marks since the game started or since the
+// last recap, whichever is later. A match-end recap starts the next window.
+interface RecapSession { game: string; startedAt: number; clips: string[]; marks: number; matchRecapShown: boolean }
+let recapSession: RecapSession | null = null
+let recapWindow: BrowserWindow | null = null
+let watchedGame: DetectedGame | null = null
+let matchWatchers: ReturnType<typeof createMatchWatchers> | null = null
+// A game seen for less than this is a launcher flash or a crash on start, not
+// a session worth a card.
+const MIN_SESSION_RECAP_MS = 60_000
+
+function recapGameChanged(previous: string | null, next: string | null) {
+  const session = recapSession
+  recapSession = next ? { game: next, startedAt: Date.now(), clips: [], marks: 0, matchRecapShown: false } : null
+  if (!previous || !session || session.game !== previous) return
+  // A game with a watcher already had its recap at match end; closing it only
+  // earns another card if something was clipped since.
+  if (session.matchRecapShown && !session.clips.length) return
+  const elapsed = Date.now() - session.startedAt
+  if (!session.matchRecapShown && elapsed < MIN_SESSION_RECAP_MS) return
+  showRecap({ game: previous, result: null, fromMatch: false, meta: '', stats: [],
+    playedSec: Math.round(elapsed / 1000), clips: session.clips.length, marks: session.marks,
+    clipUrl: session.clips[0] ? clipUrl(session.clips[0]) : null }, false)
+}
+
+function recapDetectedGame(previous: string | null, game: DetectedGame | null) {
+  if ((game?.name ?? null) !== previous) {
+    // With two games open, detection follows the foreground window. Switching
+    // to the other one is not closing the first, so that gets no card.
+    const stillRunning = !!watchedGame && watchedGame.name === previous && processAlive(watchedGame.pid)
+    recapGameChanged(stillRunning ? null : previous, game?.name ?? null)
+  }
+  watchedGame = game
+  try { matchWatchers?.gameChanged(game) } catch (error) { console.warn('Could not update the match watchers', error) }
+}
+
+function processAlive(pid: number) {
+  if (!pid) return false
+  try { process.kill(pid, 0); return true }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM' }
+}
+
+function noteRecapMark() {
+  if (recapSession && recapSession.game === currentGame) recapSession.marks++
+}
+
+function noteRecapClip(game: string, path: string) {
+  if (recapSession && recapSession.game === game) recapSession.clips.push(path)
+}
+
+function onMatchEnd(end: MatchEnd) {
+  // The watcher names the game itself; clips only count when detection agrees.
+  const session = recapSession?.game === end.game ? recapSession : null
+  showRecap({ ...end, fromMatch: true, clips: session?.clips.length ?? 0, marks: session?.marks ?? 0,
+    playedSec: end.playedSec ?? (session ? Math.round((Date.now() - session.startedAt) / 1000) : null),
+    clipUrl: session?.clips[0] ? clipUrl(session.clips[0]) : null }, true)
+  if (session) Object.assign(session, { startedAt: Date.now(), clips: [], marks: 0, matchRecapShown: true })
+}
+
+function closeRecap() {
+  if (recapWindow && !recapWindow.isDestroyed()) recapWindow.close()
+  recapWindow = null
+}
+
+function showRecap(card: RecapCard, gameRunning: boolean) {
+  if (!settings.recap) return
+  closeRecap()
+  const area = captureDisplay().workArea
+  const pill = settings.overlay && gameRunning ? settings.overlayPosition : null
+  const recap = new BrowserWindow({
+    ...recapBounds(area, settings.recapPosition, pill, 400),
+    frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true,
+    resizable: false, focusable: false, show: false, hasShadow: false, type: 'toolbar',
+  })
+  recapWindow = recap
+  recap.setAlwaysOnTop(true, 'screen-saver')
+  recap.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  // Unlike the pill and the toast, this card takes clicks: Open in library, Dismiss.
+  // It stays unfocusable, so a click never takes focus away from the game.
+  recap.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  recap.webContents.on('will-navigate', event => event.preventDefault())
+
+  // Hover can hold the card open; this is only a backstop if the page stalls.
+  const backstop = setTimeout(() => { if (!recap.isDestroyed()) recap.close() }, 10 * 60_000)
+  recap.once('closed', () => {
+    clearTimeout(backstop)
+    if (recapWindow === recap) recapWindow = null
+  })
+  recap.on('page-title-updated', (event, title) => {
+    event.preventDefault()
+    if (!title.startsWith('recap:') || title === 'recap:' || recap.isDestroyed()) return
+    if (title === 'recap:open') openGameInLibrary(card.game)
+    recap.close()
+  })
+  recap.webContents.once('did-finish-load', async () => {
+    try {
+      const height = await recap.webContents.executeJavaScript(`document.getElementById('card').getBoundingClientRect().height`)
+      if (recap.isDestroyed()) return
+      recap.setBounds(recapBounds(area, settings.recapPosition, pill, Math.ceil(Number(height) || 400)))
+      recap.showInactive()
+      await recap.webContents.executeJavaScript('window.startRecap()')
+    } catch (error) {
+      console.warn('Could not show the match recap', error)
+      if (!recap.isDestroyed()) recap.close()
+    }
+  })
+  recap.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(recapHtml(settings.theme, uiFont(), card))}`)
+}
+
+function openGameInLibrary(game: string) {
+  showMainWindow()
+  mainWindow?.webContents.send('navigate', 'Library')
+  mainWindow?.webContents.send('show-game-clips', game)
 }
 
 // ── Tray ──────────────────────────────────────────────────────────────────────
@@ -2271,6 +2399,10 @@ function setupIPC() {
     if (changed.maxStorageGB !== undefined) pruneStorage()
     if (changed.theme !== undefined) { applyThemeIcons(); destroyOverlay(); updateOverlay() }
     if (changed.overlay !== undefined || changed.overlayPosition !== undefined) updateOverlay()
+    if (changed.recap !== undefined) {
+      if (!settings.recap) closeRecap()
+      try { matchWatchers?.gameChanged(watchedGame) } catch (error) { console.warn('Could not update the match watchers', error) }
+    }
     if (changed.hotkey !== undefined || changed.hotkeyShort !== undefined || changed.screenshotHotkey !== undefined || changed.markHotkey !== undefined) registerHotkeys()
     if (changed.voicePhrase !== undefined) applyVoicePhrases()
     if (changed.voiceRawFloor !== undefined || changed.voiceCooldownMs !== undefined) applyVoiceThreshold()
@@ -2724,7 +2856,10 @@ function registerHotkeys(): boolean {
       const result = recordClipMark(markTimesMs, now, bufferLength, lastMarkPressMs)
       markTimesMs = result.marks
       lastMarkPressMs = result.lastPressMs
-      if (result.recorded) playMarkSound()
+      if (result.recorded) {
+        playMarkSound()
+        if (typeof noteRecapMark === 'function') noteRecapMark()
+      }
     })
 
   hotkeyRegistered = hotkeyStatus.clip
@@ -2953,6 +3088,8 @@ app.on('ready', () => {
   updateOverlay()
   setupIPC()
   registerHotkeys()
+  matchWatchers = createMatchWatchers({ userDataDir: app.getPath('userData'), enabled: () => settings.recap, onMatchEnd })
+  matchWatchers.start()
   startGameDetection()
   startCaptureWatchdog()
   startAutoUpdate((update) => mainWindow?.webContents.send('update-state', update))
@@ -2999,6 +3136,7 @@ app.on('before-quit', (event) => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
   stopGameDetection()
+  matchWatchers?.stop()
   if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = null }
   if (pruneTimer) { clearInterval(pruneTimer); pruneTimer = null }
   try { captureAddon?.setVoiceEnabled?.(false) } catch { /* ignore */ }

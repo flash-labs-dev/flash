@@ -615,6 +615,11 @@ export default function App() {
     const unsubscribe: (() => void)[] = []
     unsubscribe.push(window.flash.onRecordingState(setIsRecording))
     unsubscribe.push(window.flash.onNavigate((target: string) => setView(target === 'Settings' ? 'Settings' : target === 'Feed' ? 'Feed' : 'Library')))
+    unsubscribe.push(window.flash.onShowGameClips((game: string) => {
+      setStarredOnly(false); setTagFilter(''); setClipQuery(''); setDateRange('any')
+      setGameFilter(game)
+      setView('Library')
+    }))
     window.flash.getRecordingState().then(setIsRecording)
     window.flash.getSettings().then(value => {
       if (settingsRevision.current === 0) {

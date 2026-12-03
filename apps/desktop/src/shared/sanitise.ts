@@ -74,7 +74,7 @@ export function sanitise<T extends Record<string, unknown>>(defaults: T, parsed:
     if (key === 'autoDeleteDays' && (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 3650)) continue
     if (key === 'maxStorageGB' && ![0, 1, 5, 10, 25, 50, 100].includes(value as number)) continue
     if (key === 'theme' && !Object.hasOwn(THEMES, value as string)) continue
-    if (key === 'overlayPosition' && !['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(value as string)) continue
+    if ((key === 'overlayPosition' || key === 'recapPosition') && !['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(value as string)) continue
     if (['hotkey', 'hotkeyShort', 'screenshotHotkey', 'markHotkey'].includes(key) && !(value as string).trim()) {
       clean[key] = ''
       continue
