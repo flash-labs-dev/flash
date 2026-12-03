@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { clipUrl } from '../shared/editor'
+import { DESKTOP } from '../shared/desktopClips'
 import { Dropdown } from './Dropdown'
 import type { ClipTimeRange } from '../shared/clipTime'
 import { clipDisplayTitle } from '../shared/clipTitle'
@@ -20,7 +21,7 @@ export function sortClips(clips: Clip[], sort: SortOrder): Clip[] {
 // The overview: every clip as an edge-to-edge tile, filters in one strip
 // above. The feed is where clips are watched; this is where they are found,
 // sorted and handled in bulk.
-export function LibraryView({ clips, games, gameFilter, setGameFilter, starredOnly, setStarredOnly, starredCount,
+export function LibraryView({ clips, games, gameFilter, setGameFilter, desktopCount, starredOnly, setStarredOnly, starredCount,
   allClips, tags, tagFilter, setTagFilter, sort, setSort, dateRange, setDateRange, query, onQueryChange, storage, onOpenFolder, shortcutsEnabled, selectedIds, onToggleSelection,
   onSelectRange, onSelectAll, onClearSelection, onOpenClip, onDeleteClip, onStarClip, onSetTags, suspendThumbnails, emptyHint }: {
   clips: Clip[]
@@ -31,6 +32,7 @@ export function LibraryView({ clips, games, gameFilter, setGameFilter, starredOn
   games: { name: string; count: number }[]
   gameFilter: string
   setGameFilter: (game: string) => void
+  desktopCount: number
   starredOnly: boolean
   setStarredOnly: (on: boolean) => void
   starredCount: number
@@ -127,6 +129,14 @@ export function LibraryView({ clips, games, gameFilter, setGameFilter, starredOn
             ))}
           </div>
           <span aria-hidden="true" style={{ width: 1, height: 16, background: 'var(--edge)', flexShrink: 0 }} />
+          {/* Clips taken with no game open: their own filter, not a game. */}
+          {desktopCount > 0 && (
+            <button className="tab shrink-0" aria-pressed={gameFilter === DESKTOP}
+              onClick={() => setGameFilter(gameFilter === DESKTOP ? 'All' : DESKTOP)}
+              title="Clips taken with no game open">
+              Desktop <span className="count">{desktopCount}</span>
+            </button>
+          )}
           <button className="tab shrink-0" aria-pressed={starredOnly} onClick={() => setStarredOnly(!starredOnly)}
             style={{ alignItems: 'center' }}>
             <span style={{ display: 'flex', color: starredOnly ? 'var(--accent)' : 'inherit' }}>

@@ -56,10 +56,10 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
     assert.equal(readSidecar(clip.path).game, 'Probe Game')
     assert.equal(addon.getStatus().audioMode, startupMode)
     const idle = await addon.saveClip(2)
-    assert.equal(idle.game, 'Unknown')
-    assert.equal(path.basename(path.dirname(idle.path)), 'Unknown')
+    assert.equal(idle.game, 'Desktop')
+    assert.equal(path.basename(path.dirname(idle.path)), 'Desktop')
     addon.stopReplayBuffer()
-    console.log(`PASS: pending save keeps Probe Game; next save is Unknown; audio restored to ${startupMode}`)
+    console.log(`PASS: pending save keeps Probe Game; next save is Desktop; audio restored to ${startupMode}`)
 
     const requested = path.join(dir, 'share - 10MB.mp4')
     const maxBytes = 10 * 1024 * 1024

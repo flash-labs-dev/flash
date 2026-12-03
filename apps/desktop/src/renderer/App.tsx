@@ -4,6 +4,7 @@ import { DEFAULT_THEME } from '../shared/themes'
 import { DEFAULT_AUDIO_LANES, DEFAULT_AUDIO_TRACKS } from '../shared/audioLanes'
 import { clipUrl, matchesQuery } from '../shared/editor'
 import { rangeCutoff, type ClipTimeRange } from '../shared/clipTime'
+import { gameTabs } from '../shared/desktopClips'
 import type { AutostartState } from '../preload/preload'
 import { clearSelection, selectRange, toggleSelection } from '../shared/selection'
 import { SelectionBar } from './SelectionBar'
@@ -384,14 +385,9 @@ export default function App() {
     }
   }, [])
 
-  // Build game list from actual clips
-  const games = Array.from(
-    clips.reduce((map, clip) => {
-      map.set(clip.game, (map.get(clip.game) ?? 0) + 1)
-      return map
-    }, new Map<string, number>())
-  ).map(([name, count]) => ({ name, count }))
-    .sort((a, b) => b.count - a.count)
+  // Build game list from actual clips. Clips taken with no game open are
+  // counted apart and get the Desktop filter instead of a game tab.
+  const { games, desktop: desktopCount } = gameTabs(clips)
 
   const allGames = clips.length > 0 ? [{ name: 'All', count: clips.length }, ...games] : []
   const allTags = useMemo(() => {
@@ -706,7 +702,7 @@ export default function App() {
       <main className="absolute inset-0 flex flex-col grain" style={{ top: 48, display: view === 'Library' ? 'flex' : 'none' }}>
         <LibraryView
           clips={shownClips}
-          games={allGames} gameFilter={gameFilter} setGameFilter={setGameFilter}
+          games={allGames} gameFilter={gameFilter} setGameFilter={setGameFilter} desktopCount={desktopCount}
           starredOnly={starredOnly} setStarredOnly={setStarredOnly}
           starredCount={clips.filter(c => c.starred).length}
           allClips={clips} tags={allTags} tagFilter={tagFilter} setTagFilter={setTagFilter}

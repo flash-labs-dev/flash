@@ -24,6 +24,7 @@ import { resolveClipFilename, validateClipName } from '../shared/rename'
 import { clipCreatedAt, clipTimestamp, firstFreeName, gameFolderName, isFlashClip, isFlashClipName, sidecarPath } from '../shared/clipPath'
 import { migrateSidecars, readSidecar, readSidecarCached, invalidateSidecarCache, pruneSidecarCache, writeSidecar, reserveOutput, reusableShareUrl, cachedShareMp4Url } from '../shared/clipFiles'
 import { changeClipTag, normalizeClipTags } from '../shared/clipTags'
+import { DESKTOP, clipGroup } from '../shared/desktopClips'
 import { clipMarkOffsets, recordClipMark, transferClipMarks } from '../shared/clipMarks'
 import { isInsideRoot, samePath } from '../shared/clipsRoot'
 import { isStalePartialClip } from '../shared/partialClips'
@@ -631,7 +632,7 @@ function scanClips(): ClipInfo[] {
             clips.push({
               id: filePath,
               title: isFlashClipName(file) ? name.replace(/_/g, ' ').replace(/-/g, ' ') : name,
-              game: sidecar?.game || game || 'Unknown',
+              game: clipGroup(sidecar?.game, game),
               kind,
               duration: kind === 'shot' ? '—' : `${minutes}:${String(seconds).padStart(2, '0')}`,
               durationSec: estimatedSec,
@@ -1233,7 +1234,7 @@ async function runSaveScreenshot(): Promise<void> {
     const addon = captureAddon
     if (!addon) throw new Error('Capture engine not available')
 
-    const game = currentGame ?? 'Unknown'
+    const game = currentGame ?? DESKTOP
     const folder = join(activeClipsFolder(), gameFolderName(game))
     mkdirSync(folder, { recursive: true })
     const filename = firstFreeName(clipTimestamp(new Date()), '.png', readdirSync(folder))

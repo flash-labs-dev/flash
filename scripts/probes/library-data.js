@@ -7,6 +7,7 @@ const ts = require('../../apps/desktop/node_modules/typescript')
 ;(async () => {
   const { migrateSidecars, readSidecarCached, pruneSidecarCache, writeSidecar } = await import('../../apps/desktop/src/shared/clipFiles.ts')
   const { clipCreatedAt, isFlashClipName } = await import('../../apps/desktop/src/shared/clipPath.ts')
+  const { clipGroup } = await import('../../apps/desktop/src/shared/desktopClips.ts')
   const source = fs.readFileSync(path.join(__dirname, '../../apps/desktop/src/main/main.ts'), 'utf8')
   const tree = ts.createSourceFile('main.ts', source, ts.ScriptTarget.Latest, true)
   const scan = tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'scanClips')
@@ -19,7 +20,7 @@ const ts = require('../../apps/desktop/node_modules/typescript')
     fs.writeFileSync(later, 'clip')
     writeSidecar(renamed, { tags: ['great'], starred: true, marksSec: [1], duration: 2 })
     const context = {
-      ...fs, ...path, readSidecarCached, pruneSidecarCache, migrateSidecars, clipCreatedAt, isFlashClipName,
+      ...fs, ...path, readSidecarCached, pruneSidecarCache, migrateSidecars, clipCreatedAt, isFlashClipName, clipGroup,
       activeClipsFolder: () => dir, reportClipError() {}, reportedMissingClipsFolder: '',
       statSync: file => {
         if (file === path.join(dir, 'a-broken.mp4')) throw Object.assign(new Error('moved during scan'), { code: 'ENOENT' })
@@ -36,6 +37,7 @@ const ts = require('../../apps/desktop/node_modules/typescript')
     const found = clips.find(clip => clip.filePath === renamed)
     assert.equal(found.title, 'my-best_clip', 'a user-renamed title must retain its punctuation')
     assert.equal(found.starred, true)
+    assert.equal(found.game, 'Desktop', 'a clip saved with no game open is filed under Desktop')
     assert.deepEqual(Array.from(found.tags), ['great'])
     assert.deepEqual(Array.from(found.marksSec), [1])
     context.activeClipsFolder = () => path.join(dir, 'missing-folder')

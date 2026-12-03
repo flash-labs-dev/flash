@@ -98,7 +98,7 @@ std::unique_ptr<RingBuffer> ringBuffer;
 std::deque<OwnedAudio> audioBuffer;
 std::vector<EncodedPacket> previousVideo;
 std::vector<OwnedAudio> previousAudio;
-std::string clipsDir, currentGame = "Unknown";
+std::string clipsDir, currentGame = "Desktop";
 uint32_t bufferSeconds = 30, displayId = 0, encodeWidth = 1920, encodeHeight = 1080;
 uint32_t previousWidth = 0, previousHeight = 0, previousFps = 0;
 bool awaitingFirstKeyframe = false;
@@ -274,7 +274,7 @@ void Shutdown() {
     std::deque<OwnedAudio>().swap(audioBuffer);
     std::vector<EncodedPacket>().swap(previousVideo);
     std::vector<OwnedAudio>().swap(previousAudio);
-    clipsDir.clear(); currentGame.clear(); pipelineError.clear();
+    clipsDir.clear(); currentGame = "Desktop"; pipelineError.clear();
     voiceFallbackStatus = {};
 }
 
@@ -494,7 +494,7 @@ Napi::Value SetCurrentGame(const Napi::CallbackInfo& info) {
     const auto name = info[0].As<Napi::String>().Utf8Value();
     const uint32_t processId = name.empty() || info.Length() < 2 ? 0 : info[1].As<Napi::Number>().Uint32Value();
     AudioSource* audio; std::array<bool, kAudioTrackCount> enabled{};
-    { std::lock_guard lock(stateMutex); currentGame = name.empty() ? "Unknown" : name; audio = audioCapture.get(); enabled = audioEnabled; }
+    { std::lock_guard lock(stateMutex); currentGame = name.empty() ? "Desktop" : name; audio = audioCapture.get(); enabled = audioEnabled; }
     // PID zero rebuilds the startup loopback sources, so an exited game's audio
     // target cannot linger until another game happens to launch.
     if (audio && (name.empty() || info.Length() > 1)) {
