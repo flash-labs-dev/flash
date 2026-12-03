@@ -23,7 +23,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(here, 'sources.json'), 'ut
 const UA = 'flash-site-clip-builder/1.0 (https://github.com/flash-labs-dev/flash)';
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
 const TILE = { w: 640, h: 360, len: 4, crf: 24 };
-const HERO = { w: 1280, h: 720, crf: 22 };
+const HERO = { w: 1280, h: 720, crf: 31 };
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
