@@ -53,6 +53,26 @@ BOOL CALLBACK CollectWindow(HWND window, LPARAM param) {
     return TRUE;
 }
 
+// Borderless and exclusive fullscreen both leave the window covering the whole
+// monitor, taskbar included. A maximised window stops at the taskbar, so this
+// does not fire for an ordinary maximised app. The desktop itself is excluded:
+// it covers the monitor too.
+bool CoversMonitor(HWND window) {
+    if (!window || window == GetShellWindow() || window == GetDesktopWindow()) return false;
+    wchar_t className[32]{};
+    if (GetClassNameW(window, className, 32) &&
+        (wcscmp(className, L"Progman") == 0 || wcscmp(className, L"WorkerW") == 0)) return false;
+    RECT rect{};
+    if (!GetWindowRect(window, &rect)) return false;
+    HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONULL);
+    if (!monitor) return false;
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(monitor, &info)) return false;
+    return rect.left <= info.rcMonitor.left && rect.top <= info.rcMonitor.top &&
+        rect.right >= info.rcMonitor.right && rect.bottom >= info.rcMonitor.bottom;
+}
+
 }  // namespace
 #endif
 
@@ -63,7 +83,10 @@ ProcessSnapshot ListProcesses() {
     EnumWindows(CollectWindow, reinterpret_cast<LPARAM>(&titles));
 
     DWORD foreground = 0;
-    if (HWND window = GetForegroundWindow()) GetWindowThreadProcessId(window, &foreground);
+    if (HWND window = GetForegroundWindow()) {
+        GetWindowThreadProcessId(window, &foreground);
+        snapshot.foregroundFullscreen = CoversMonitor(window);
+    }
     snapshot.foregroundPid = static_cast<uint32_t>(foreground);
 
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

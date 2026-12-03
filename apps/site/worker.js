@@ -301,38 +301,58 @@ function notFound(method) {
   return new Response(method === 'HEAD' ? null : 'Not found', { status: 404 })
 }
 
+// Feedback and game reports both go to the home server through this relay. The
+// body is forwarded untouched; only the status comes back, never upstream headers.
+async function relayToHome(request, method, env, upstreamUrl, maxBytes, limitPrefix) {
+  const reply = (status, headers = {}) => new Response(null, {
+    status, headers: { 'Cache-Control': 'no-store', ...headers },
+  })
+  if (method !== 'POST') return reply(405, { Allow: 'POST' })
+  if (!upstreamUrl) return reply(503)
+  try {
+    const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown'
+    if (env.FEEDBACK_LIMITER) {
+      const result = await env.FEEDBACK_LIMITER.limit({ key: limitPrefix + clientIp })
+      if (result.success === false) return reply(429)
+    }
+    const length = request.headers.get('Content-Length')
+    if (length !== null && (Number(length) <= 0 || Number(length) > maxBytes)) return reply(413)
+    const body = await request.arrayBuffer()
+    if (body.byteLength === 0 || body.byteLength > maxBytes) return reply(413)
+    const headers = { 'Content-Type': 'application/json' }
+    if (env.FEEDBACK_KEY) {
+      headers['X-Flash-Proxy-Key'] = env.FEEDBACK_KEY
+      headers['X-Flash-Client-IP'] = request.headers.get('CF-Connecting-IP') || ''
+    }
+    const upstream = await fetch(upstreamUrl, {
+      method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(8000),
+    })
+    return reply([204, 400, 413, 429].includes(upstream.status) ? upstream.status : 502)
+  } catch {
+    return reply(502)
+  }
+}
+
+// The receiver serves game reports next to feedback, so without its own setting
+// the upstream is the feedback upstream's origin with the game reports path.
+function gameReportsUpstream(env) {
+  if (env.GAME_REPORTS_UPSTREAM) return env.GAME_REPORTS_UPSTREAM
+  if (!env.FEEDBACK_UPSTREAM) return ''
+  try { return new URL('/flash-game-reports', env.FEEDBACK_UPSTREAM).href }
+  catch { return '' }
+}
+
 export default {
   async fetch(request, env = {}) {
     const url = new URL(request.url)
     const method = request.method.toUpperCase()
     if (url.pathname === '/api/feedback') {
-      const reply = (status, headers = {}) => new Response(null, {
-        status, headers: { 'Cache-Control': 'no-store', ...headers },
-      })
-      if (method !== 'POST') return reply(405, { Allow: 'POST' })
-      if (!env.FEEDBACK_UPSTREAM) return reply(503)
-      try {
-        const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown'
-        if (env.FEEDBACK_LIMITER) {
-          const result = await env.FEEDBACK_LIMITER.limit({ key: clientIp })
-          if (result.success === false) return reply(429)
-        }
-        const length = request.headers.get('Content-Length')
-        if (length !== null && (Number(length) <= 0 || Number(length) > 4096)) return reply(413)
-        const body = await request.arrayBuffer()
-        if (body.byteLength === 0 || body.byteLength > 4096) return reply(413)
-        const headers = { 'Content-Type': 'application/json' }
-        if (env.FEEDBACK_KEY) {
-          headers['X-Flash-Proxy-Key'] = env.FEEDBACK_KEY
-          headers['X-Flash-Client-IP'] = request.headers.get('CF-Connecting-IP') || ''
-        }
-        const upstream = await fetch(env.FEEDBACK_UPSTREAM, {
-          method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(8000),
-        })
-        return reply([204, 400, 413, 429].includes(upstream.status) ? upstream.status : 502)
-      } catch {
-        return reply(502)
-      }
+      return relayToHome(request, method, env, env.FEEDBACK_UPSTREAM, 4096, '')
+    }
+    // Opt-in "Is this a game?" answers: a program's file name, its product name
+    // and a vote token. Same relay and key as feedback, its own limit bucket.
+    if (url.pathname === '/api/game-reports') {
+      return relayToHome(request, method, env, gameReportsUpstream(env), 512, 'games:')
     }
     const match = /^\/c\/([^/]+?)(\.mp4)?$/.exec(url.pathname)
     if (!match || !CLIP_ID.test(match[1])) return notFound(method)

@@ -42,6 +42,26 @@ export function overlayHtml(theme: string, font: string) {
     }</script></body></html>`
 }
 
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, char =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] as string)
+
+// "Is this a game?" with Yes and No, nothing to type. The window cannot take
+// focus; the page reports the answer through its title, which main reads.
+export function gameQuestionHtml(theme: string, font: string, name: string, exe: string) {
+  const t = getTheme(theme)
+  const detail = name.toLowerCase() === exe.toLowerCase() ? '' : `<p class="exe">${escapeHtml(exe)}</p>`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${style(theme, font)}
+    .card{height:116px;display:flex;flex-direction:column;justify-content:space-between;padding:14px 16px;animation:enter .16s ease-out}
+    .name{font-size:14px;font-weight:600;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .exe{font-size:11px;color:${t.muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .row{display:flex;gap:8px;justify-content:flex-end}
+    button{font:inherit;font-size:12px;font-weight:600;padding:6px 16px;border-radius:6px;cursor:pointer;border:1px solid ${t.edge};background:transparent;color:${t.fg}}
+    button.yes{background:${t.accent};border-color:${t.accent};color:${t.bg}}
+    @keyframes enter{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  </style></head><body><div class="surface card"><div><p class="label">Is this a game?</p><p class="name">${escapeHtml(name)}</p>${detail}</div>
+    <div class="row"><button onclick="document.title='game:no'">No</button><button class="yes" onclick="document.title='game:yes'">Yes</button></div></div></body></html>`
+}
+
 export function cornerBounds(area: { x: number; y: number; width: number; height: number }, position: string, width: number, height: number) {
   const pad = 16
   return { width, height,

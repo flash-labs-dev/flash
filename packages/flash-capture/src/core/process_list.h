@@ -19,6 +19,7 @@ struct ProcessInfo {
 struct ProcessSnapshot {
     std::vector<ProcessInfo> processes;
     uint32_t foregroundPid = 0;  // owner of the focused window, 0 if none
+    bool foregroundFullscreen = false;  // the focused window covers its whole monitor
 };
 
 class ProcessLister {

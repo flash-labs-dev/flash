@@ -13,6 +13,18 @@ POST /flash-clips     raw MP4 body
 GET|HEAD /c/<id>.mp4  serves the clip, with Range support so players can seek.
   A clip older than CLIP_TTL_SECONDS is deleted and answers 404.
 
+POST /flash-game-reports  JSON {"exe": str, "productName": str, "vote": str}
+  Sent only by installs that turned on "Help improve game detection", after
+  the user answered Yes to "Is this a game?". exe is a bare file name,
+  productName comes from that file's version info, vote is a sha256 of a
+  secret kept on the user's machine and the file name: the same install gets
+  the same token for the same program, a different one for every other
+  program. Nothing here can be linked to a person, and the address is used
+  only for the in-memory rate limit, never stored.
+  Votes are counted per program in GAMES_DIR/votes.json. Once a program has
+  GAME_MIN_INSTALLS distinct votes it is listed in GAMES_DIR/to-review.md.
+  Nothing is added to Flash automatically; the list is for a person to check.
+
 Nothing from the client is trusted: fields are length-capped and stripped of
 control characters, and file names are generated server-side.
 """
@@ -57,6 +69,22 @@ CLIP_URL = re.compile(r"^/c/([A-Za-z0-9_-]{12}\.mp4)$")
 CHUNK = 1024 * 1024
 
 CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+GAME_PATH = "/flash-game-reports"
+GAMES_DIR = os.environ.get("GAMES_DIR", os.path.join(INBOX_DIR, "games"))
+GAME_MIN_INSTALLS = int(os.environ.get("GAME_MIN_INSTALLS", "3"))
+GAME_PER_IP_PER_HOUR = int(os.environ.get("GAME_PER_IP_PER_HOUR", "30"))
+GAME_GLOBAL_PER_HOUR = int(os.environ.get("GAME_GLOBAL_PER_HOUR", "600"))
+MAX_GAME_BODY = 512
+MAX_GAME_EXE = 80
+MAX_GAME_PRODUCT = 100
+# Bounds on what the vote file can grow to: programs tracked, and votes kept per
+# program (counting past this changes nothing about whether it gets reviewed).
+MAX_GAMES_TRACKED = int(os.environ.get("MAX_GAMES_TRACKED", "5000"))
+MAX_VOTES_PER_GAME = 50
+MAX_PRODUCTS_PER_GAME = 5
+GAME_EXE = re.compile(r"^[^\\/:*?\"<>|]+\.exe$", re.IGNORECASE)
+GAME_VOTE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class RateLimiter:
@@ -106,6 +134,7 @@ def release(length):
 
 
 feedback_limit = RateLimiter(PER_IP_PER_HOUR, GLOBAL_PER_HOUR)
+game_limit = RateLimiter(GAME_PER_IP_PER_HOUR, GAME_GLOBAL_PER_HOUR)
 clip_limit = RateLimiter(CLIP_PER_IP_PER_HOUR, CLIP_GLOBAL_PER_HOUR)
 
 
@@ -120,6 +149,93 @@ def clean(value, limit, multiline=False):
 
 def allowed(ip):
     return feedback_limit.allow(ip)
+
+
+def unsafe_text(value):
+    return any(unicodedata.category(char) in ("Cc", "Cf", "Cs", "Zl", "Zp") or char in "\ufffe\uffff"
+               for char in value)
+
+
+def parse_game_report(data):
+    """(exe, product, vote) from a report, or None if any part is not as sent by Flash."""
+    if not isinstance(data, dict):
+        return None
+    exe, product, vote = data.get("exe"), data.get("productName", ""), data.get("vote")
+    if not isinstance(exe, str) or not isinstance(product, str) or not isinstance(vote, str):
+        return None
+    exe = exe.strip()
+    if not 5 <= len(exe) <= MAX_GAME_EXE or not GAME_EXE.match(exe) or unsafe_text(exe):
+        return None
+    if not GAME_VOTE.match(vote):
+        return None
+    product = " ".join(product.split())
+    if len(product) > MAX_GAME_PRODUCT or unsafe_text(product):
+        return None
+    return exe, product, vote
+
+
+games_lock = threading.Lock()
+games = None
+
+
+def games_file():
+    return os.path.join(GAMES_DIR, "votes.json")
+
+
+def load_games():
+    global games
+    if games is None:
+        try:
+            with open(games_file(), encoding="utf-8") as f:
+                loaded = json.load(f)
+            games = loaded if isinstance(loaded, dict) else {}
+        except (OSError, ValueError):
+            games = {}
+    return games
+
+
+def write_private(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def review_text(table):
+    ready = sorted(((len(entry["votes"]), key, entry) for key, entry in table.items()
+                    if len(entry["votes"]) >= GAME_MIN_INSTALLS), key=lambda item: (-item[0], item[1]))
+    lines = ["# Games to review", "",
+             "Programs that at least %d installs said are games. Check each before adding it to"
+             " packages/flash-detector/src/games.json." % GAME_MIN_INSTALLS, ""]
+    if not ready:
+        lines.append("Nothing yet.")
+    for count, _, entry in ready:
+        products = sorted(entry["products"].items(), key=lambda item: (-item[1], item[0]))
+        named = ", ".join("%s (%d)" % (json.dumps(name, ensure_ascii=False), n) for name, n in products) or "none given"
+        lines.append("- %s: %d%s installs. Product names: %s" % (
+            json.dumps(entry["exe"], ensure_ascii=False), count, "+" if count >= MAX_VOTES_PER_GAME else "", named))
+    return "\n".join(lines) + "\n"
+
+
+def record_game_vote(exe, product, vote):
+    """Counts one vote. Returns False only when the table is full."""
+    key = exe.lower()
+    with games_lock:
+        table = load_games()
+        entry = table.get(key)
+        if entry is None:
+            if len(table) >= MAX_GAMES_TRACKED:
+                return False
+            entry = table[key] = {"exe": exe, "votes": [], "products": {}}
+        if vote in entry["votes"] or len(entry["votes"]) >= MAX_VOTES_PER_GAME:
+            return True
+        entry["votes"].append(vote)
+        if product and (product in entry["products"] or len(entry["products"]) < MAX_PRODUCTS_PER_GAME):
+            entry["products"][product] = entry["products"].get(product, 0) + 1
+        os.makedirs(GAMES_DIR, exist_ok=True)
+        write_private(games_file(), json.dumps(table, ensure_ascii=False, sort_keys=True))
+        write_private(os.path.join(GAMES_DIR, "to-review.md"), review_text(table))
+        return True
 
 
 def clip_files():
@@ -225,16 +341,43 @@ class Handler(BaseHTTPRequestHandler):
         if body:
             self.wfile.write(body)
 
-    def do_POST(self):
-        if self.path == CLIP_PATH:
-            return self.upload_clip()
-        if self.path != PATH:
-            return self.reply(404)
+    def sender_ip(self):
+        # Behind the site's proxy, the address it vouches for with the shared key.
         ip = self.client_ip()
         forwarded_ip = self.headers.get("X-Flash-Client-IP", "")
         if (PROXY_KEY and forwarded_ip and hmac.compare_digest(
                 self.headers.get("X-Flash-Proxy-Key", "").encode(), PROXY_KEY.encode())):
             ip = forwarded_ip[:64]
+        return ip
+
+    def report_game(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self.reply(400)
+        if length <= 0 or length > MAX_GAME_BODY:
+            return self.reply(413)
+        raw = self.rfile.read(length)
+        try:
+            report = parse_game_report(json.loads(raw))
+        except ValueError:
+            return self.reply(400)
+        if report is None:
+            return self.reply(400)
+        if not game_limit.allow(self.sender_ip()):
+            return self.reply(429)
+        if not record_game_vote(*report):
+            return self.reply(507)
+        self.reply(204)
+
+    def do_POST(self):
+        if self.path == CLIP_PATH:
+            return self.upload_clip()
+        if self.path == GAME_PATH:
+            return self.report_game()
+        if self.path != PATH:
+            return self.reply(404)
+        ip = self.sender_ip()
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:

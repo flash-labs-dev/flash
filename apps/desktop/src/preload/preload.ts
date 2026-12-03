@@ -63,6 +63,7 @@ export interface Settings {
   notifications: boolean
   autoDeleteDays: number
   perGame: Record<string, { quality?: string; bufferLength?: number }>
+  gameReports: boolean
 }
 
 contextBridge.exposeInMainWorld('flash', {

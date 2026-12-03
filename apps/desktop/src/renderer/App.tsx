@@ -242,7 +242,7 @@ export default function App() {
     voiceEnabled: false, voicePhrase: '', voiceRawFloor: 0.5, voiceCooldownMs: 3000,
     quality: '1080p 60fps', bufferLength: 30,
     audioCapture: true, audioTracks: DEFAULT_AUDIO_TRACKS, audioLanes: DEFAULT_AUDIO_LANES, micDeviceId: '', autoSave: true, notifications: true, autoDeleteDays: 0,
-    perGame: {},
+    perGame: {}, gameReports: false,
   })
   const settingsRef = useRef(settings)
   const settingsSave = useRef<Promise<void>>(Promise.resolve())
@@ -291,6 +291,10 @@ export default function App() {
     { hotkey: '', clip: true, short: true, screenshot: true, mark: false })
   const [health, setHealth] = useState<CaptureHealth | null>(null)
   const [learnedGames, setLearnedGames] = useState<Record<string, string>>({})
+  // A Yes to "Is this a game?" teaches Flash a game while Settings is closed.
+  useEffect(() => {
+    if (view === 'Settings') window.flash?.getLearnedGames().then(setLearnedGames)
+  }, [view])
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>({
     available: false,
     language: '',
