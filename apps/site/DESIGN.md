@@ -6,8 +6,8 @@ Marketing and download pages for flashclipping.fyi. Static HTML, no build step, 
 
 1. Pictures first. Real clips carry the page; text is a caption, never a paragraph. No section needs more than a few words.
 2. Never explain what a clipper is. The reader already clips. Speak like a founder in that scene.
-3. Every clip looks intentional. Rocket League clips end on a goal explosion or a SAVE popup. Minecraft clips end on the Victory or Round Won result after a kill. No random mid-game footage.
-4. Our own footage only: the owner's Rocket League and Minecraft clips. Nothing scraped from the web.
+3. Every clip looks intentional. Each one is pure gameplay and ends on a moment: a goal, a KO, a kill, a finish. No title cards, rating cards, logos or caption text, and no random mid-game footage.
+4. Many games, honestly sourced. The Rocket League and Minecraft clips are the team's own recordings. Everything else is a short cut of footage that is provably licensed for this use (Creative Commons with attribution, usually an official publisher upload mirrored on Wikimedia Commons). Never a random YouTube, Medal or Twitch clip. Every clip is credited on `credits.html`, and the page says plainly which footage wasn't recorded with Flash.
 5. Flash red marks live or engaged state only (REC dot, step numbers). Buttons are outline, with one solid bone-white primary per view.
 
 ## Tokens
@@ -15,18 +15,21 @@ Marketing and download pages for flashclipping.fyi. Static HTML, no build step, 
 | Token | Value | Use |
 | --- | --- | --- |
 | `--ground` | `#0a0a0b` | page background |
-| `--panel` | `#121316` | cards |
-| `--edge` / `--edge-soft` | `#2a2d34` / `#202228` | borders |
+| `--panel` | `#121316` | tile placeholder |
+| `--edge` / `--edge-soft` | `#2a2d34` / `#202228` | rules and the app window frame |
+| `--scrim` | `rgba(4,4,6,.86)` | dense stop of every gradient under text on footage |
 | `--bone` | `#f2f3f5` | text, primary button |
 | `--ash` | `#9aa0ab` | secondary text |
 | `--red` | `#e8192c` | live state only |
 | `--live` | `#4ade80` | status dot, saved tick |
 
-Type: Antonio (display, uppercase, tight leading) from Google Fonts with Bahnschrift/Arial Narrow fallbacks; Segoe UI / system UI for body. Labels are 11px, 600 weight, 0.14em tracking, uppercase.
+Type: Geist Variable, the app's one face, self-hosted from `fonts/geist.woff2` (OFL, licence beside it). Headings are Geist 600 capitals with tight leading and -0.02em tracking; body text is Geist too. Labels are 11px, 600 weight, 0.14em tracking, uppercase.
+
+Surfaces with no footage carry the app's static fractal-noise grain at about 5% alpha. Footage is full-bleed and square-cornered, and text over it sits on a gradient scrim with a text shadow, never in a box. Buttons have a 4px radius; the Discord mock keeps Discord's own rounding because it depicts Discord.
 
 ## Homepage structure and motion
 
-The page moves from a full-bleed clip hero and four-cell trust strip into the app, sharing, clip wall, FAQ, downloads, and footer. The app section presents Press, Trim, and Share as one accessible tabbed window rather than three separate cards. Sharing is shown twice in sequence: first as a Discord embed, then as the Flash watch page it opens. The clip wall can be filtered by game; its first visible tile is always the featured tile.
+The page moves from a full-bleed hero reel and four-cell trust strip into the app, sharing, clip wall, FAQ, downloads, and footer. The hero reel is four games cut hard together; a "Now playing" label and a big position counter follow the reel's `data-cuts`. The app section presents Press, Trim, and Share as one accessible tabbed window drawn like Flash's own title bar (wordmark, tabs, detected game, REC pill, hotkey keycap), each tab on a different game. Sharing is shown twice in sequence: first as a Discord embed, then as the Flash watch page it opens. The clip wall is the app's Library: a 4-column mosaic of 16:9 tiles with 2px seams running to the page edges (2 columns below 860px), filtered by genre (Shooters, Fighting, RPG, Cars, More). Its first visible tile is always the 2x2 featured tile. A credit line under the wall links to `credits.html`.
 
 The fixed navigation begins transparent over the hero. After the visitor scrolls, it gains a blurred ground-color surface and border, and its Download button appears. The link order is App, Share, Clips, FAQ, Updates, then Download.
 
@@ -38,11 +41,14 @@ Reveals are short, one-time upward entrances and the hero uses only slight scrol
 - Videos are muted, looped, `playsinline`, with a poster frame. They play only while on screen. With `prefers-reduced-motion` they stay on the poster and the CSS animations stop.
 - Only the hero preloads metadata on first load. Other videos begin with `preload="none"`; they load when observed in view. Wall tiles play on hover for pointer devices and while in view on touch devices.
 - Reveal motion is a short upward entrance used once per content group. The hero clip has restrained scroll parallax. App tabs rotate automatically only until the visitor chooses one. All reveal, parallax, autoplay, CSS animation, and tab auto-rotation behavior is disabled under `prefers-reduced-motion`.
-- Layout collapses at 860px: nav text links except Updates hide, the share demo and download cards stack, and the wall becomes two columns. The featured wall tile spans both columns. Phones use 20px side gutters and must not scroll horizontally.
+- Layout collapses at 860px: nav text links except Updates hide, the hero counter hides, the share demo and download cards stack, and the wall becomes two columns. The featured wall tile spans both columns. Phones use 20px side gutters and must not scroll horizontally.
 
 ## Footage rules
 
-- 4 s tiles at 640px wide; hero 9 s at 1280px. H.264, no audio, `+faststart`.
+- Licensed footage is built by `scripts/site-clips/build.mjs` from `scripts/site-clips/sources.json`, which records each clip's source, author, licence and start time. The script checks the licence on Wikimedia Commons before cutting, and writes `clips/SOURCES.md` and `credits.html`. Add a game by adding it to `sources.json`, never by dropping a file in `clips/`.
+- Tiles are 4 s, 640x360. The hero is four 2.5 s segments at 1280x720. H.264, no audio, `+faststart`, poster jpg from the first frame.
+- A CC BY-SA source makes the cut BY-SA too; say so on the credit line.
+- Fighting-game cuts avoid gore-heavy finishers.
 - Minecraft clips have the bottom-left kill feed pixelated. Opponent nametags can still show in-world; re-check this before adding new Minecraft footage.
 - No private information in frame: no Discord windows, desktop, or account names.
 
@@ -60,7 +66,7 @@ The page uses the shared Flash color and type tokens; green appears only in the 
 
 ## Launch card (open in Flash)
 
-Approved 2026-11-21. On desktop browsers only, the watch page tries to open the Flash app with `flash://c/<id>` and shows a centered card over a dimmed, blurred page: Flash logo, "Opening in Flash..." heading (Antonio, uppercase), the line "Launching your Flash app to watch this clip. Feel free to close this tab, or keep watching here.", a thin animated progress bar, an "Always watch in browser" checkbox, and a full-width "Watch here" button (bone fill, dark text).
+Approved 2026-11-21. On desktop browsers only, the watch page tries to open the Flash app with `flash://c/<id>` and shows a centered card over a dimmed, blurred page: Flash logo, "Opening in Flash..." heading (Geist, uppercase), the line "Launching your Flash app to watch this clip. Feel free to close this tab, or keep watching here.", a thin animated progress bar, an "Always watch in browser" checkbox, and a full-width "Watch here" button (bone fill, dark text).
 
 - Phones and tablets (touch-primary, coarse pointer, or mobile user agent) never get the card and never attempt the launch; there is no mobile app.
 - The card dismisses itself after 5 seconds, and "Watch here" or Escape dismisses it sooner. The player underneath is never blocked after dismissal.
@@ -76,4 +82,8 @@ Feedback widget, signed installers, auto-update messaging.
 
 ## Updates page
 
-`changelog.html` is a static, newest-first list of releases. Each entry has a version, date, short plain-language lines, and a link to its GitHub release. Keep it readable without JavaScript and use the homepage's colors, type, navigation, and footer. For future releases, a line may end with a small author tag: `-countdxwn` or `-destoryer10`. Past releases have no author tags.
+`changelog.html` is a static, newest-first list of releases. Each entry has a version, date, short plain-language lines, and a link to its GitHub release. Keep it readable without JavaScript and use the homepage's colors, type, navigation, and footer.
+
+## Clip credits page
+
+`credits.html` is generated by `scripts/site-clips/build.mjs` from `scripts/site-clips/credits.template.html`. It lists every game on the site with its author, a link to the source, the licence, and what was changed. Don't edit it by hand. For future releases, a line may end with a small author tag: `-countdxwn` or `-destoryer10`. Past releases have no author tags.

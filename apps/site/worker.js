@@ -89,10 +89,10 @@ function pageTemplate({ title, meta, expiry = '', videoUrl = '', saveUrl = '', c
 <meta name="twitter:image" content="${SITE_ORIGIN}/og.jpg">
 <link rel="canonical" href="${safeCanonicalUrl}">${discordEmbed}
 <link rel="icon" type="image/png" href="/favicon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Antonio:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-  :root { --ground:#0a0a0b; --panel:#121316; --edge:#2a2d34; --bone:#f2f3f5; --ash:#9aa0ab; --live:#4ade80; --hairline:rgba(242,243,245,.3); --glass:rgba(242,243,245,.07); --display:'Antonio','Bahnschrift SemiCondensed','Arial Narrow',sans-serif; --ui:'Segoe UI Variable Text','Segoe UI',system-ui,'Noto Sans',Cantarell,Ubuntu,sans-serif; }
+  @font-face { font-family:'Geist Variable'; src:url(/fonts/geist.woff2) format('woff2'); font-weight:100 900; font-display:swap; }
+  :root { --ground:#0a0a0b; --panel:#121316; --edge:#2a2d34; --bone:#f2f3f5; --ash:#9aa0ab; --live:#4ade80; --hairline:rgba(242,243,245,.3); --glass:rgba(242,243,245,.07); --display:'Geist Variable',system-ui,sans-serif; --ui:'Geist Variable',system-ui,sans-serif; }
   * { box-sizing:border-box; margin:0; }
   html { background:var(--ground); color:var(--bone); font-family:var(--ui); -webkit-font-smoothing:antialiased; }
   body { min-height:100vh; overflow-x:hidden; position:relative; background:var(--ground); }
