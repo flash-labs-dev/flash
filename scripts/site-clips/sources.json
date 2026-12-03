@@ -1,0 +1,91 @@
+{
+  "about": "Footage for apps/site. Every licensed clip comes from an official publisher or platform-holder upload that is mirrored on Wikimedia Commons under a Creative Commons licence. 'start' is the second in the source where the clip begins; pick it from the contact sheet made by `node scripts/site-clips/build.mjs --scan <id>`. A clip should be pure gameplay (HUD is fine), with no title cards, rating cards, logos or caption text, and should end on a moment (a KO, a finish, a kill, a hit).",
+  "licences": [
+    "CC BY 3.0",
+    "CC BY-SA 3.0 de"
+  ],
+  "tiles": [
+    {
+      "id": "starfield",
+      "game": "Starfield",
+      "genre": "shooter",
+      "commons": "Starfield - combat in FPP.webm",
+      "author": "XboxBR",
+      "youtube": null,
+      "licence": "CC BY 3.0",
+      "start": 0,
+      "ends": "an enemy going down"
+    },
+    {
+      "id": "sf6",
+      "game": "Street Fighter 6",
+      "genre": "fighting",
+      "commons": "Street Fighter 6 - Trailer de gameplay de Sagat.webm",
+      "author": "Capcom France",
+      "youtube": "nQfmr15XlSo",
+      "licence": "CC BY 3.0",
+      "start": 52,
+      "ends": "a super art or KO"
+    },
+    {
+      "id": "mk1",
+      "game": "Mortal Kombat 1",
+      "genre": "fighting",
+      "commons": "Mortal Kombat 1 – Official Homelander Gameplay Trailer.webm",
+      "author": "Mortal Kombat",
+      "youtube": "_cesDfTQWFs",
+      "licence": "CC BY 3.0",
+      "start": 118,
+      "ends": "a combo finisher; avoid the gore-heavy fatality frames"
+    },
+    {
+      "id": "witcher",
+      "game": "The Witcher 3",
+      "genre": "rpg",
+      "commons": "The Witcher 3 Wild Hunt - Gameplay Trailer (English).webm",
+      "author": "BANDAI NAMCO Europe",
+      "youtube": null,
+      "licence": "CC BY 3.0",
+      "start": 134,
+      "ends": "a monster kill"
+    }
+  ],
+  "own": [
+    {
+      "id": "rl",
+      "game": "Rocket League",
+      "genre": "cars",
+      "from": "d",
+      "note": "Recorded with Flash by the owner."
+    },
+    {
+      "id": "mc",
+      "game": "Minecraft",
+      "genre": "other",
+      "from": "g",
+      "note": "Recorded with Flash by the owner."
+    }
+  ],
+  "hero": [
+    {
+      "id": "sf6",
+      "start": 60,
+      "length": 2.5
+    },
+    {
+      "id": "mk1",
+      "start": 124,
+      "length": 2.5
+    },
+    {
+      "id": "witcher",
+      "start": 127,
+      "length": 2.5
+    },
+    {
+      "id": "starfield",
+      "start": 1,
+      "length": 2.5
+    }
+  ]
+}
