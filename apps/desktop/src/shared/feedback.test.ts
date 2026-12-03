@@ -2,7 +2,7 @@
 //   node --experimental-strip-types src/shared/feedback.test.ts
 import { strict as assert } from 'node:assert'
 import {
-  FEEDBACK_ENDPOINT, FEEDBACK_MAX_LENGTH, FEEDBACK_MIN_LENGTH, validateFeedback,
+  buildFeedbackPayload, FEEDBACK_ENDPOINT, FEEDBACK_MAX_LENGTH, FEEDBACK_MIN_LENGTH, parseFeedbackContact, validateFeedback,
 } from './feedback.ts'
 
 assert.equal(FEEDBACK_ENDPOINT, 'https://flashclipping.fyi/api/feedback')
@@ -21,5 +21,29 @@ assert.equal(validateFeedback('  abc  '), null)
 assert.equal(validateFeedback('a'.repeat(FEEDBACK_MAX_LENGTH)), null)
 assert.equal(validateFeedback('a'.repeat(FEEDBACK_MAX_LENGTH + 1)), 'Message is too long.')
 assert.equal(validateFeedback('a'.repeat(FEEDBACK_MAX_LENGTH - 2) + '   '), null)
+
+const metadata = { version: '1', os: 'win32' }
+for (const [channel, handle] of [['email', 'reply@example.test'], ['discord', 'reply.user'], ['telegram', '@reply_user']]) {
+  const replyContact = { channel, handle }
+  assert.deepEqual(parseFeedbackContact({ channel, handle: ` ${handle} ` }), replyContact)
+  assert.deepEqual(buildFeedbackPayload(' hello ', { ...replyContact, ignored: 'extra' }, metadata), {
+    message: 'hello', ...metadata, replyContact,
+  })
+}
+assert.equal(parseFeedbackContact(undefined), undefined)
+assert.deepEqual(buildFeedbackPayload(' hello ', undefined, metadata), { message: 'hello', ...metadata })
+assert.equal(buildFeedbackPayload('hi', undefined, metadata), null)
+
+for (const contact of [
+  null, 'email', [], { channel: 'sms', handle: 'name' }, { channel: 'email' },
+  { channel: 'discord', handle: 9 }, { channel: 'telegram', handle: '   ' },
+  ...['ab\nc', 'ab\u0085c', 'ab\u2028c', '\u202Eabc', 'ab\ud800c', 'a'.repeat(255)]
+    .map(handle => ({ channel: 'email', handle })),
+]) {
+  assert.equal(parseFeedbackContact(contact), null)
+  assert.equal(buildFeedbackPayload('hello', contact, metadata), null)
+}
+const maxHandle = '😁'.repeat(254)
+assert.deepEqual(parseFeedbackContact({ channel: 'discord', handle: maxHandle }), { channel: 'discord', handle: maxHandle })
 
 console.log('feedback self-check passed')

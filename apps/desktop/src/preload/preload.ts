@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { FeedbackReplyContact } from '../shared/feedback'
 
 function subscribe<T extends unknown[]>(channel: string, callback: (...args: T) => void): () => void {
   const listener = (_event: IpcRendererEvent, ...args: T) => callback(...args)
@@ -153,7 +154,7 @@ contextBridge.exposeInMainWorld('flash', {
   setSettings: (partial: Partial<Settings>) => ipcRenderer.invoke('set-settings', partial),
   getVoiceStatus: () => ipcRenderer.invoke('voice-status'),
   pickClipsFolder: () => ipcRenderer.invoke('pick-clips-folder'),
-  sendFeedback: (message: string) => ipcRenderer.invoke('send-feedback', message),
+  sendFeedback: (message: string, replyContact?: FeedbackReplyContact) => ipcRenderer.invoke('send-feedback', message, replyContact),
 
   // Navigation
   onNavigate: (callback: (page: string) => void) => {
@@ -259,7 +260,7 @@ export type FlashAPI = {
   setSettings: (partial: Partial<Settings>) => Promise<Settings>
   getVoiceStatus: () => Promise<{ available: boolean; language: string; error: string }>
   pickClipsFolder: () => Promise<string | null>
-  sendFeedback: (message: string) => Promise<{ ok: boolean; error?: 'rate-limited' | 'failed' }>
+  sendFeedback: (message: string, replyContact?: FeedbackReplyContact) => Promise<{ ok: boolean; error?: 'rate-limited' | 'failed' }>
   onNavigate: (callback: (page: string) => void) => () => void
   onPlayClipSound: (callback: (soundPath: string) => void) => () => void
   getCurrentGame: () => Promise<string | null>

@@ -1,14 +1,20 @@
-import { useEffect, useState } from 'react'
-import { FEEDBACK_MAX_LENGTH, validateFeedback } from '../shared/feedback'
+import { useEffect, useId, useState } from 'react'
+import {
+  FEEDBACK_CONTACT_MAX_LENGTH, FEEDBACK_MAX_LENGTH, parseFeedbackContact, validateFeedback, type FeedbackContactChannel,
+} from '../shared/feedback'
 import { DialogFrame } from './ui'
 
 export function FeedbackDialog({ onClose, onSent }: { onClose: () => void; onSent?: () => void }) {
   const [text, setText] = useState('')
+  const [channel, setChannel] = useState<FeedbackContactChannel | ''>('')
+  const [handle, setHandle] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const contactHelpId = useId()
 
   const tooLong = text.length > FEEDBACK_MAX_LENGTH
-  const canSend = !sending && !tooLong && validateFeedback(text) === null
+  const replyContact = parseFeedbackContact(channel ? { channel, handle } : undefined)
+  const canSend = !sending && !tooLong && validateFeedback(text) === null && replyContact !== null
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -26,11 +32,11 @@ export function FeedbackDialog({ onClose, onSent }: { onClose: () => void; onSen
   }, [sending, onClose])
 
   const send = async () => {
-    if (!canSend) return
+    if (!canSend || replyContact === null) return
     setSending(true)
     setError(null)
     let result: { ok: boolean; error?: 'rate-limited' | 'failed' }
-    try { result = await window.flash.sendFeedback(text) }
+    try { result = await window.flash.sendFeedback(text, replyContact) }
     catch { result = { ok: false, error: 'failed' } }
     setSending(false)
     if (result.ok) {
@@ -58,8 +64,37 @@ export function FeedbackDialog({ onClose, onSent }: { onClose: () => void; onSen
           </span>
         </div>
         <p style={{ fontSize: 12, color: 'var(--muted-2)', lineHeight: 1.5, marginTop: 4 }}>
-          Sends your message plus the Flash version and your OS. Nothing else.
+          Sends your message, Flash version, OS, and any reply contact you provide.
         </p>
+        <label style={{ display: 'block', marginTop: 16 }}>
+          Reply contact (optional)
+          <select value={channel} disabled={sending} aria-describedby={contactHelpId} className="field w-full"
+            onChange={event => {
+              setChannel(event.target.value as FeedbackContactChannel | '')
+              setHandle('')
+            }}>
+            <option value="">No reply contact</option>
+            <option value="email">Email</option>
+            <option value="discord">Discord</option>
+            <option value="telegram">Telegram</option>
+          </select>
+        </label>
+        {channel && (
+          <input value={handle} disabled={sending} autoComplete="off" spellCheck={false}
+            aria-label={channel === 'email' ? 'Email address' : channel === 'discord' ? 'Discord username' : 'Telegram username'}
+            aria-describedby={contactHelpId} className="field w-full" style={{ marginTop: 8 }}
+            placeholder={channel === 'email' ? 'Email address' : 'Username'}
+            onChange={event => setHandle(event.target.value)} />
+        )}
+        <p id={contactHelpId} style={{ fontSize: 12, color: 'var(--muted-2)', lineHeight: 1.5, marginTop: 4 }}>
+          Used only if the Flash team needs to follow up on this feedback.
+          {channel && ' Enter your contact or choose “No reply contact” to send without it.'}
+        </p>
+        {handle && replyContact === null && (
+          <p role="alert" style={{ fontSize: 12, color: 'var(--alert)', marginTop: 4 }}>
+            Enter a single-line contact of up to {FEEDBACK_CONTACT_MAX_LENGTH} characters.
+          </p>
+        )}
         {error && (
           <p role="alert" style={{ fontSize: 12, color: 'var(--alert)', lineHeight: 1.6, marginTop: 12 }}>{error}</p>
         )}
