@@ -1,4 +1,4 @@
-"""Self-check for the clip share endpoints. Run: python test_receiver.py"""
+"""Self-check for the receiver endpoints. Run: python test_receiver.py"""
 import http.client
 import json
 import os
@@ -6,6 +6,7 @@ import stat
 import tempfile
 import threading
 import time
+import hashlib
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -17,6 +18,8 @@ os.environ["MAX_CLIP_BYTES"] = "4096"
 os.environ["MAX_STORE_BYTES"] = "10000"
 os.environ["CLIP_TTL_SECONDS"] = "3600"
 os.environ["CLIP_PER_IP_PER_HOUR"] = "6"
+os.environ["GAMES_DIR"] = os.path.join(tmp.name, "games")
+os.environ["GAME_MIN_INSTALLS"] = "3"
 
 import receiver  # noqa: E402
 
@@ -225,6 +228,104 @@ class ClipTests(unittest.TestCase):
             receiver.PROXY_KEY = original
             receiver.feedback_limit.by_ip.clear()
             receiver.feedback_limit.all.clear()
+
+
+def vote(install, exe):
+    return hashlib.sha256(("flash-game-vote:%s:%s" % (install, exe.lower())).encode()).hexdigest()
+
+
+class GameReportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), receiver.Handler)
+        cls.port = cls.server.server_address[1]
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        receiver.game_limit.by_ip.clear()
+        receiver.game_limit.all.clear()
+        with receiver.games_lock:
+            receiver.games = None
+            for name in ("votes.json", "to-review.md"):
+                try:
+                    os.remove(os.path.join(receiver.GAMES_DIR, name))
+                except OSError:
+                    pass
+
+    def report(self, exe="Indie.exe", product="Indie Game", install="a", **override):
+        body = {"exe": exe, "productName": product, "vote": vote(install, exe), **override}
+        return call(self.port, "POST", "/flash-game-reports", json.dumps(body).encode())[0]
+
+    def stored(self):
+        with open(os.path.join(receiver.GAMES_DIR, "votes.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def review(self):
+        path = Path(receiver.GAMES_DIR) / "to-review.md"
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def test_counts_distinct_installs_once_each(self):
+        self.assertEqual([self.report(install=i) for i in ("a", "a", "b", "a")], [204] * 4)
+        entry = self.stored()["indie.exe"]
+        self.assertEqual(len(entry["votes"]), 2)
+        self.assertEqual(entry["products"], {"Indie Game": 2})
+        self.assertNotIn("Indie.exe", self.review())
+        self.assertEqual(self.report(exe="INDIE.EXE", install="c"), 204)
+        self.assertIn('"Indie.exe": 3 installs. Product names: "Indie Game" (3)', self.review())
+
+    def test_stores_only_name_product_and_vote(self):
+        self.assertEqual(self.report(path="C:\\Users\\sam\\Indie.exe", windowTitle="chat", user="sam"), 204)
+        raw = Path(receiver.GAMES_DIR, "votes.json").read_text(encoding="utf-8")
+        for leaked in ("sam", "chat", "Users", "127.0.0.1"):
+            self.assertNotIn(leaked, raw)
+        self.assertEqual(set(self.stored()["indie.exe"]), {"exe", "votes", "products"})
+        if os.name != "nt":
+            for name in ("votes.json", "to-review.md"):
+                self.assertEqual(stat.S_IMODE(Path(receiver.GAMES_DIR, name).stat().st_mode), 0o600)
+
+    def test_rejects_anything_that_is_not_a_bare_program_name(self):
+        for exe in ("", ".exe", "game", "game.dll", "C:\\Games\\game.exe", "Games/game.exe", "ga\nme.exe",
+                    "\u202egame.exe", "a" * 77 + ".exe", 42, None):
+            with self.subTest(exe=exe):
+                body = {"exe": exe, "productName": "x", "vote": vote("a", "x.exe")}
+                status = call(self.port, "POST", "/flash-game-reports", json.dumps(body).encode())[0]
+                self.assertEqual(status, 400)
+        for override in ({"vote": "nope"}, {"vote": vote("a", "x").upper()}, {"productName": "a" * 101},
+                         {"productName": "bad\u202ename"}, {"productName": 5}):
+            with self.subTest(override=override):
+                self.assertEqual(self.report(**override), 400)
+        self.assertEqual(call(self.port, "POST", "/flash-game-reports", b"[]")[0], 400)
+        self.assertEqual(call(self.port, "POST", "/flash-game-reports", b"x" * 600)[0], 413)
+        self.assertFalse(Path(receiver.GAMES_DIR, "votes.json").exists())
+
+    def test_product_names_are_capped_per_program(self):
+        for i in range(8):
+            self.assertEqual(self.report(product="Name %d" % i, install=str(i)), 204)
+        self.assertEqual(len(self.stored()["indie.exe"]["products"]), receiver.MAX_PRODUCTS_PER_GAME)
+
+    def test_rate_limit_and_table_cap(self):
+        original = receiver.MAX_GAMES_TRACKED
+        receiver.MAX_GAMES_TRACKED = 2
+        try:
+            self.assertEqual([self.report(exe="g%d.exe" % i) for i in range(3)], [204, 204, 507])
+        finally:
+            receiver.MAX_GAMES_TRACKED = original
+        receiver.game_limit.by_ip.clear()
+        receiver.game_limit.all.clear()
+        codes = [self.report(install=str(i)) for i in range(receiver.GAME_PER_IP_PER_HOUR + 1)]
+        self.assertEqual(codes[-1], 429)
+
+    def test_votes_survive_a_restart(self):
+        self.assertEqual(self.report(), 204)
+        with receiver.games_lock:
+            receiver.games = None
+        self.assertEqual(self.report(install="b"), 204)
+        self.assertEqual(len(self.stored()["indie.exe"]["votes"]), 2)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ protocol.registerSchemesAsPrivileged([{
 import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { Readable } from 'stream'
 import { pathToFileURL } from 'url'
-import { createHash, randomUUID } from 'crypto'
+import { createHash, randomBytes, randomUUID } from 'crypto'
 import { open as openFile, readFile, statfs } from 'fs/promises'
 import { toastHtml, overlayHtml, cornerBounds } from '../shared/windowTemplates'
 
@@ -47,6 +47,9 @@ import { getUpdateState, installUpdateNow, startAutoUpdate } from './updater'
 import { linuxAutostartEnabled, setLinuxAutostart, linuxProcessSnapshot } from './linux'
 import { recordCrash } from '../shared/crashLog'
 import { selectCaptureDisplay } from '../shared/displaySelection'
+import { gameQuestionHtml } from '../shared/windowTemplates'
+import { buildGameReport, cleanProductName, CandidateTracker, GAME_REPORT_ENDPOINT, inspectInstallFolder, looksLikeUnknownGame, voteInput, type CandidateProcess, type InstallFolder } from '../shared/gameReport'
+import { execFile } from 'child_process'
 
 // A monitor only observes: the default crash behaviour is unchanged.
 process.on('uncaughtExceptionMonitor', (error, origin) =>
@@ -109,6 +112,10 @@ const DEFAULTS = {
   autostartMarkerConsumedAt: 0,
   learnedGames: {} as Record<string, string>,   // exe (lowercase) -> display name
   ignoredGames: [] as string[],                 // exe the user said is not a game
+  // Off until the user turns it on. When on, Flash asks "Is this a game?" about
+  // programs it does not recognise, and a Yes sends the file name and product
+  // name to the home server. See shared/gameReport.ts for exactly what is sent.
+  gameReports: false,
   perGame: {} as PerGameSettings,
 }
 
@@ -418,6 +425,8 @@ interface ProcessEntry {
 interface ProcessSnapshot {
   processes: ProcessEntry[]
   foregroundPid: number
+  // Older addon builds leave this out, which reads as "not fullscreen".
+  foregroundFullscreen?: boolean
 }
 
 export interface Display {
@@ -1350,8 +1359,7 @@ function detectKnownGame(processes: ProcessEntry[], foregroundPid: number): Dete
     ?? [...matches].sort((a, b) => (startedAt.get(b.pid) ?? 0) - (startedAt.get(a.pid) ?? 0))[0]
 }
 
-function detectCurrentGame(): DetectedGame | null {
-  const current = snapshot()
+function detectCurrentGame(current: ProcessSnapshot | null = snapshot()): DetectedGame | null {
   if (!current) return null
   const known = detectKnownGame(current.processes, current.foregroundPid)
   if (known) return known
@@ -1366,7 +1374,9 @@ function detectCurrentGame(): DetectedGame | null {
 function startGameDetection() {
   loadGameDb()
   const poll = () => {
-    const game = detectCurrentGame()
+    const current = snapshot()
+    const game = detectCurrentGame(current)
+    watchForUnknownGame(current, game)
     // Re-arm on a PID change too — relaunching a game keeps the name but the old
     // process tree is gone, and audio would stay bound to a dead PID.
     // `game?.name` is undefined when nothing runs and currentGame is null, so
@@ -1397,6 +1407,168 @@ function stopGameDetection() {
     clearInterval(gameDetectorInterval)
     gameDetectorInterval = null
   }
+}
+
+// ── Unknown Game Reports ──────────────────────────────────────────────────────
+
+// Only with gameReports on. A program Flash does not know that stays focused,
+// big and fullscreen (or installed in a games folder) for a minute is a
+// candidate. Flash waits until it closes, so the question never lands on top of
+// a game being played, then asks "Is this a game?" with Yes and No only: no
+// free text, so nobody can type a name into the shared list.
+// Yes teaches Flash the game on this machine and, since the user opted in,
+// sends the file name and product name. No adds it to the ignored list. Either
+// way the program is never asked about again.
+const unknownGameTracker = new CandidateTracker()
+let pendingGameQuestion: { exe: string; productName: string } | null = null
+let gameQuestionWindow: BrowserWindow | null = null
+
+function knownOrAnswered(exe: string): boolean {
+  return Boolean(GAME_DB[exe] || learnedGames()[exe] || ignoredExecutables.has(exe))
+}
+
+// What a program's install folder says about it: Chromium or Electron, or a
+// game engine. Read once per program and kept, since it is asked every poll
+// while that program is focused.
+const installFolders = new Map<string, InstallFolder | null>()
+function installFolder(path: string): InstallFolder | null {
+  const cached = installFolders.get(path)
+  if (cached !== undefined) return cached
+  let found: InstallFolder | null = null
+  try {
+    const folder = dirname(path)
+    let resources: string[] = []
+    try { resources = readdirSync(join(folder, 'resources')) } catch { /* most programs have none */ }
+    found = inspectInstallFolder(basename(path), readdirSync(folder), resources)
+  } catch { /* unreadable folder: never a candidate */ }
+  if (installFolders.size > 200) installFolders.clear()
+  installFolders.set(path, found)
+  return found
+}
+
+function watchForUnknownGame(current: ProcessSnapshot | null, game: DetectedGame | null) {
+  if (process.platform !== 'win32' || !settings.gameReports || !current) return
+  if (pendingGameQuestion) {
+    // Ask once the program has closed (every copy of it) and nothing known is running.
+    const exe = pendingGameQuestion.exe.toLowerCase()
+    if (!game && !current.processes.some(entry => entry.exe.toLowerCase() === exe)) {
+      const question = pendingGameQuestion
+      pendingGameQuestion = null
+      unknownGameTracker.reset()
+      askIsThisAGame(question.exe, question.productName)
+    }
+    return
+  }
+  const focused = game ? undefined : current.processes.find(entry => entry.pid === current.foregroundPid)
+  const candidate: CandidateProcess | null = focused && looksLikeUnknownGame(focused, {
+    fullscreen: current.foregroundFullscreen === true, ownPid: process.pid, known: knownOrAnswered, folder: installFolder,
+  }) ? focused : null
+  const ready = unknownGameTracker.observe(candidate, Date.now())
+  if (!ready) return
+  pendingGameQuestion = { exe: ready.exe, productName: '' }
+  const question = pendingGameQuestion
+  readProductName(ready.path).then(name => { question.productName = name })
+}
+
+// The product name from the program's version information, read once when a
+// candidate is found. The path is used here, on this machine, and nowhere else.
+function readProductName(path: string): Promise<string> {
+  return new Promise(resolve => {
+    execFile('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      '[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-Item -LiteralPath $env:FLASH_PRODUCT_PATH).VersionInfo.ProductName',
+    ], {
+      // Passed through the environment, never pasted into the command text.
+      env: { ...process.env, FLASH_PRODUCT_PATH: path },
+      windowsHide: true, timeout: 5000, maxBuffer: 64 * 1024,
+    }, (error, stdout) => resolve(error ? '' : cleanProductName(String(stdout))))
+  })
+}
+
+function closeGameQuestion() {
+  if (gameQuestionWindow && !gameQuestionWindow.isDestroyed()) gameQuestionWindow.close()
+  gameQuestionWindow = null
+}
+
+function stopUnknownGameQuestions() {
+  pendingGameQuestion = null
+  unknownGameTracker.reset()
+  closeGameQuestion()
+}
+
+function askIsThisAGame(exe: string, productName: string) {
+  closeGameQuestion()
+  const question = new BrowserWindow({
+    ...cornerBounds(captureDisplay().workArea, settings.overlayPosition, 320, 116),
+    frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true,
+    resizable: false, focusable: false, show: false, hasShadow: false, type: 'toolbar',
+  })
+  gameQuestionWindow = question
+  question.setAlwaysOnTop(true, 'screen-saver')
+  question.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  question.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  question.webContents.on('will-navigate', event => event.preventDefault())
+  // No answer is not a No: the program can be asked about again next time.
+  const timer = setTimeout(() => { if (!question.isDestroyed()) question.close() }, 30_000)
+  question.once('closed', () => {
+    clearTimeout(timer)
+    if (gameQuestionWindow === question) gameQuestionWindow = null
+  })
+  question.on('page-title-updated', (event, title) => {
+    event.preventDefault()
+    if (title !== 'game:yes' && title !== 'game:no') return
+    answerIsThisAGame(exe, productName, title === 'game:yes')
+    if (!question.isDestroyed()) question.close()
+  })
+  question.once('ready-to-show', () => { if (!question.isDestroyed()) question.showInactive() })
+  question.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(gameQuestionHtml(settings.theme, uiFont(), productName || exe, exe))}`)
+}
+
+function answerIsThisAGame(exe: string, productName: string, isGame: boolean) {
+  const key = exe.toLowerCase()
+  if (isGame) {
+    // The name clips are filed under. The product name is what the game calls
+    // itself; without one, the file name minus .exe.
+    settings.learnedGames = { ...learnedGames(), [key]: productName || exe.replace(/\.exe$/i, '') }
+  } else {
+    ignoredExecutables.add(key)
+    settings.ignoredGames = [...new Set([...(settings.ignoredGames ?? []), key])]
+  }
+  saveSettings()
+  if (isGame && settings.gameReports) void sendGameReport(exe, productName)
+}
+
+// A random value that never leaves this machine. Hashed with each file name
+// into that report's vote token, so the server can count one vote per install
+// per program without being able to link two reports from the same install.
+function gameVoteSalt(): string {
+  const path = join(app.getPath('userData'), 'game-vote-salt')
+  try {
+    const existing = readFileSync(path, 'utf8').trim()
+    if (/^[0-9a-f]{64}$/.test(existing)) return existing
+  } catch { /* first report */ }
+  const salt = randomBytes(32).toString('hex')
+  try { writeFileSync(path, salt, { mode: 0o600 }) }
+  catch (error) { console.warn('Could not keep the game vote salt', error) }
+  return salt
+}
+
+async function sendGameReport(exe: string, productName: string) {
+  const vote = createHash('sha256').update(voteInput(gameVoteSalt(), exe)).digest('hex')
+  const report = buildGameReport(exe, productName, vote)
+  if (!report) return
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 10_000)
+  try {
+    // Best effort: a report that fails is not retried or kept.
+    await net.fetch(GAME_REPORT_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(report),
+      signal: controller.signal,
+    })
+  } catch { /* offline or the server is down */ }
+  finally { clearTimeout(timer) }
 }
 
 // ── Notification Popup ────────────────────────────────────────────────────────
@@ -2103,6 +2275,7 @@ function setupIPC() {
     if (changed.voicePhrase !== undefined) applyVoicePhrases()
     if (changed.voiceRawFloor !== undefined || changed.voiceCooldownMs !== undefined) applyVoiceThreshold()
     if (changed.voiceEnabled !== undefined) applyVoiceEnabled()
+    if (changed.gameReports !== undefined && !settings.gameReports) stopUnknownGameQuestions()
     if (changed.displayId !== undefined) {
       try { captureAddon?.setDisplay?.(changed.displayId); sessionDisplayId = null; captureDisplayName = settings.displayName }
       catch (error) {

@@ -53,6 +53,7 @@ const context = {
   resolveGameSettings: (perGame, game, globals) => ({ quality: perGame[game]?.quality ?? globals.quality, bufferLength: perGame[game]?.bufferLength ?? globals.bufferLength }),
   parseQuality: quality => quality, captureAddon: { setBufferLength(value) { buffers.push(value) }, setQuality(value) { qualities.push(value) }, setCurrentGame() {} },
   mainWindow: { webContents: { send() {} } }, updateOverlay() {}, loadGameDb() {},
+  gameDetectorInterval: null, watchForUnknownGame() {},
 }
 const buffers = [], qualities = []
 runInNewContext(compile(declarations.map(node => node.getText(tree)).join('\n') +

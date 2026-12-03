@@ -105,6 +105,33 @@ test('feedback upstream failure returns 502', async () => {
   })
 })
 
+test('game reports go to the game reports path on the feedback upstream', async () => {
+  await withFetch(new Response(null, { status: 204 }), async (calls) => {
+    const body = '{"exe":"Indie.exe","productName":"Indie","vote":"' + 'a'.repeat(64) + '"}'
+    let key
+    const response = await worker.fetch(new Request('https://flashclipping.fyi/api/game-reports', {
+      method: 'POST', body, headers: { 'CF-Connecting-IP': '192.0.2.3' },
+    }), {
+      FEEDBACK_UPSTREAM: UPSTREAM_URL, FEEDBACK_KEY: 'secret',
+      FEEDBACK_LIMITER: { async limit(input) { key = input.key; return { success: true } } },
+    })
+    await assertFeedbackResponse(response, 204)
+    assert.equal(key, 'games:192.0.2.3')
+    assert.equal(calls[0][0], 'https://upstream.invalid/flash-game-reports')
+    assert.equal(new TextDecoder().decode(calls[0][1].body), body)
+    assert.equal(calls[0][1].headers['X-Flash-Proxy-Key'], 'secret')
+  })
+})
+
+test('game reports refuse bodies bigger than a report', async () => {
+  await withFetch(new Error('unexpected upstream call'), async (calls) => {
+    const request = new Request('https://flashclipping.fyi/api/game-reports', { method: 'POST', body: 'x'.repeat(513) })
+    await assertFeedbackResponse(await worker.fetch(request, { FEEDBACK_UPSTREAM: UPSTREAM_URL }), 413)
+    await assertFeedbackResponse(await worker.fetch(new Request('https://flashclipping.fyi/api/game-reports', { method: 'POST', body: '{}' })), 503)
+    assert.equal(calls.length, 0)
+  })
+})
+
 function assertSharedShell(html) {
   assert.equal(occurrences(html, 'class="btn solid download-link"'), 2)
   assert.match(html, /<aside class="side">/)

@@ -13,6 +13,10 @@ services:
       MAX_CLIP_BYTES: "104857600"
       MAX_STORE_BYTES: "21474836480"
       CLIP_TTL_SECONDS: "604800"
+      # Opt-in "Is this a game?" votes, and the list of programs to review once
+      # this many installs said yes. Kept beside the feedback inbox.
+      GAMES_DIR: /data/inbox/games
+      GAME_MIN_INSTALLS: "3"
     ports:
       - "127.0.0.1:8796:8796"
     volumes:

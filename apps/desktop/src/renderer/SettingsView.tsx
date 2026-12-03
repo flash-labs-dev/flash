@@ -3,6 +3,7 @@ import { clipUrl } from '../shared/editor'
 import { THEMES } from '../shared/themes'
 import { toAccelerator } from '../shared/accelerator'
 import { resolveGameSettings } from '../shared/perGame'
+import { GAME_REPORT_DESCRIPTION } from '../shared/gameReport'
 import { countSyllables } from '../shared/syllables'
 import type { AutostartState } from '../preload/preload'
 import { assignApp, laneLabel, LANE_DISPLAY_ORDER, type AudioTracksSetting } from '../shared/audioLanes'
@@ -36,6 +37,7 @@ export interface Settings {
   autoDeleteDays: number
   maxStorageGB?: number
   perGame: Record<string, { quality?: string; bufferLength?: number }>
+  gameReports: boolean
 }
 
 export interface Display {
@@ -604,6 +606,12 @@ export function SettingsView({ previewClip, settings, onChange, storage, encoder
               Names you have taught Flash, used alongside the built-in list to decide which game a clip
               belongs to. Each can override the quality and buffer length.
             </p>
+            {window.flash.platform === 'win32' && (
+              <Row label="Help improve game detection"
+                hint={<>{GAME_REPORT_DESCRIPTION} Nothing else: no folder paths, window titles or anything that identifies you or this PC.</>}>
+                <Toggle label="Help improve game detection" on={settings.gameReports} onChange={() => onChange({ gameReports: !settings.gameReports })} />
+              </Row>
+            )}
             {Object.keys(learnedGames).length === 0 ? (
               <p style={{ fontSize: 13, color: 'var(--muted-3)', paddingTop: 14 }}>
                 Nothing taught yet. Flash recognises {50} games on its own.

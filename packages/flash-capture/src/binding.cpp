@@ -440,6 +440,7 @@ Napi::Value ListProcessesBinding(const Napi::CallbackInfo& info) {
     }
     auto result = Napi::Object::New(env);
     result.Set("foregroundPid", Napi::Number::New(env, snapshot.foregroundPid));
+    result.Set("foregroundFullscreen", Napi::Boolean::New(env, snapshot.foregroundFullscreen));
     result.Set("processes", list);
     return result;
 }

@@ -42,6 +42,10 @@ chmod +x Flash-*.AppImage
 
 The **Feedback** button in the title bar sends a message straight to me. It sends only your message, the Flash version and your operating system. Nothing else is collected. Bug reports and ideas are both welcome, and the more detail the better.
 
+## Game detection
+
+Flash recognises games from a built-in list. On Windows you can turn on **Help improve game detection** in Settings > Games (it is off by default). With it on, when a program Flash does not recognise looks like a game for at least a minute (installed by a game store, or fullscreen with a game engine's files beside it; apps built on Chromium or Electron, like Claude, ChatGPT or Discord, are never asked about), Flash asks "Is this a game?" after you close it, with Yes and No. Yes teaches Flash that game on your PC and sends two things: the program's file name (like `Game.exe`) and the product name stored in that file. No folder path, window title, account name or anything that identifies you or your PC is sent. Each report includes a one-way code so the same PC counts once per game; it is different for every game, so two reports from one PC cannot be linked. Your IP address is used only to limit how often reports can be sent and is never stored. A game is only considered for the built-in list after several PCs say yes, and every addition is checked by hand.
+
 ## Build from source
 
 You need Node 24 and pnpm 11. On Linux, see `.github/workflows/build.yml` for the native dependencies.
