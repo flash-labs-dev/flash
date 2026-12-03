@@ -352,13 +352,13 @@ test('launch card heading has a correctly encoded ellipsis', async () => {
   })
 })
 
-test('both download buttons use beta.5 fallbacks and inline page JavaScript parses', async () => {
+test('both download buttons use beta.7 fallbacks and inline page JavaScript parses', async () => {
   await withFetch(new Response(null, { status: 200 }), async () => {
     const response = await worker.fetch(new Request(PAGE_URL))
     const html = await response.text()
-    assert.equal(occurrences(html, 'releases/download/v0.1.0-beta.5/Flash-Setup-0.1.0-beta.5.exe'), 3)
-    assert.match(html, /releases\/download\/v0\.1\.0-beta\.5\/Flash-0\.1\.0-beta\.5\.AppImage/)
-    assert.doesNotMatch(html, /beta\.4/)
+    assert.equal(occurrences(html, 'releases/download/v0.1.0-beta.7/Flash-Setup-0.1.0-beta.7.exe'), 3)
+    assert.match(html, /releases\/download\/v0\.1\.0-beta\.7\/Flash-0\.1\.0-beta\.7\.AppImage/)
+    assert.doesNotMatch(html, /beta\.5/)
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
     assert.equal(scripts.length, 1)
     assert.doesNotThrow(() => new Function(scripts[0][1]))
