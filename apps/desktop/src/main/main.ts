@@ -31,7 +31,7 @@ import { clipMarkOffsets, recordClipMark, transferClipMarks } from '../shared/cl
 import { isInsideRoot, samePath } from '../shared/clipsRoot'
 import { isStalePartialClip } from '../shared/partialClips'
 import { sanitise } from '../shared/sanitise'
-import { decideRecordingGate, recordingCandidate } from '../shared/recordingGate'
+import { clipGame, decideRecordingGate, recordingCandidate } from '../shared/recordingGate'
 import { saveError } from '../shared/saveError'
 import { outputSpaceError } from '../shared/outputSpace'
 import { repeatGate } from '../shared/repeatGate'
@@ -596,6 +596,8 @@ let gameDetectorInterval: ReturnType<typeof setInterval> | null = null
 let gameStopTimer: ReturnType<typeof setTimeout> | null = null
 let gameStopAt: number | null = null
 let manualRecordingOverride: boolean | null = null
+// The game that closed last, so a save during its exit grace is filed under it.
+let closedGame: string | null = null
 
 // Windows frees the whole capture pipeline while no game runs; the next start
 // rebuilds it. Linux only stops, so the portal is not asked again every game.
@@ -623,6 +625,12 @@ function reconcileRecordingGate(immediateIdle = false) {
     catch (error) { console.warn('Could not stop the replay buffer', error); setRecordingState(readRecordingState()) }
   }
   if (gameStopAt !== null) gameStopTimer = setTimeout(() => reconcileRecordingGate(), Math.max(0, gameStopAt - Date.now()))
+  // With no game running, name what a save would hold. One argument renames
+  // only; the audio target is left as detection set it.
+  if (!currentGame) {
+    try { captureAddon?.setCurrentGame(clipGame(null, closedGame, gameStopAt) ?? DESKTOP) }
+    catch (error) { console.warn('Could not name the clip game', error) }
+  }
 }
 
 // ── Clip Management ──────────────────────────────────────────────────────────
@@ -1440,6 +1448,7 @@ function startGameDetection() {
       // Before currentGame moves on: a closed game gets its session recap.
       // (The detection probe runs this poll without the recap code.)
       if (typeof recapDetectedGame === 'function') recapDetectedGame(currentGame, game)
+      if (currentGame && !game) closedGame = currentGame
       currentGame = game?.name ?? null
       currentGamePid = game?.pid ?? 0
       manualRecordingOverride = null
