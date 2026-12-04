@@ -8,6 +8,12 @@ export function recordingCandidate(process: CandidateProcess | undefined, focus:
   return !!process && focus.fullscreen && looksLikeUnknownGame(process, focus)
 }
 
+// The game a saved clip is filed under. While the exit grace runs, the buffer
+// still holds footage of the game that just closed, so the clip keeps its name.
+export function clipGame(game: string | null, closedGame: string | null, stopAt: number | null): string | null {
+  return game ?? (stopAt !== null ? closedGame : null)
+}
+
 export function decideRecordingGate(input: {
   alwaysRecord: boolean; game: string | null; recording: boolean; manualOverride: boolean | null
   stopAt: number | null; now: number; immediateIdle?: boolean
