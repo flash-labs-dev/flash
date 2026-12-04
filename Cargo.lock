@@ -868,12 +868,17 @@ name = "flash"
 version = "0.2.0"
 dependencies = [
  "ashpd",
+ "flash-core",
  "futures-util",
  "serde_json",
  "tauri",
  "tauri-build",
  "tokio",
 ]
+
+[[package]]
+name = "flash-core"
+version = "0.1.0"
 
 [[package]]
 name = "flate2"

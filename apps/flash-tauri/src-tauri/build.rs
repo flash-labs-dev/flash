@@ -13,8 +13,8 @@ fn run(command: &mut Command) {
     assert!(status.success(), "{command:?} failed");
 }
 
-/// Builds packages/flash-capture's `flash_engine` static library (the C++
-/// capture engine behind include/flash_engine.h) and links it with its deps.
+/// Builds packages/flash-capture's `flash_engine` static platform adapter
+/// behind include/flash_engine.h and links it with its deps.
 fn build_engine() {
     let capture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../packages/flash-capture");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("engine");
