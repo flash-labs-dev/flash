@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["apps/flash-tauri/src-tauri"]
+members = ["apps/flash-tauri/src-tauri", "crates/flash-core"]
 
 [profile.release]
 # Small binary, small footprint: the point of the rewrite.
