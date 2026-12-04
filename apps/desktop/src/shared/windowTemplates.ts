@@ -102,9 +102,6 @@ export function formatPlayed(seconds: number | null) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`
 }
 
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, char =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!))
-
 export function recapResultLabel(card: Pick<RecapCard, 'result' | 'fromMatch'>) {
   return card.result === 'win' ? 'Victory' : card.result === 'loss' ? 'Defeat' : card.result === 'draw' ? 'Draw'
     : card.fromMatch ? 'Match over' : 'Session over'
