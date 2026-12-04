@@ -27,6 +27,7 @@ export interface Settings {
   overlay: boolean
   overlayPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
   recap: boolean
+  alwaysRecord: boolean
   recapPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
   quality: string
   bufferLength: number
@@ -531,6 +532,10 @@ export function SettingsView({ previewClip, settings, onChange, storage, encoder
                 }))}
                 width={170}
               />
+            </Row>
+            <Row label="Always record"
+              hint="Off: Flash records only while a game is open, so your GPU rests. On: it always records, including your desktop.">
+              <Toggle label="Always record" on={settings.alwaysRecord} onChange={() => onChange({ alwaysRecord: !settings.alwaysRecord })} />
             </Row>
             <Row label="Record audio" hint={perAppSupported === false
               ? 'Desktop sound and microphone are recorded separately.'

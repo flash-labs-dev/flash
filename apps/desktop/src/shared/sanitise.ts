@@ -64,6 +64,7 @@ export function sanitise<T extends Record<string, unknown>>(defaults: T, parsed:
       if (value && typeof value === 'object' && !Array.isArray(value)) clean[key] = value
       continue
     }
+    // Boolean defaults, including alwaysRecord, accept only actual booleans.
     if (typeof value !== typeof fallback) continue
     // typeof says number for both of these, and both poison any arithmetic
     // downstream — a NaN buffer length silently disables the ring buffer.

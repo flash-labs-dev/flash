@@ -57,6 +57,7 @@ export interface Settings {
   recapPosition: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
   quality: string
   bufferLength: number
+  alwaysRecord: boolean
   audioCapture: boolean
   audioTracks: import('../shared/audioLanes').AudioTracksSetting
   audioLanes: { discord: string[]; music: string[] }

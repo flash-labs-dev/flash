@@ -109,6 +109,13 @@ std::array<bool, kAudioTrackCount> audioEnabled{true, true, true, true, true};
 AudioLaneConfig audioLanes{{"discord.exe"}, {"spotify.exe"}};
 // Chosen microphone. Empty is the system default.
 std::string captureDeviceId;
+// The running game's PID, kept so a rebuilt audio source can target it again.
+uint32_t gameProcessId = 0;
+// True while the pipeline is deliberately torn down (no game, Always record
+// off). Settings changes are only stored then; the next start builds with them.
+bool pipelineReleased = false;
+// Shown in status while released, so the UI keeps naming the encoder.
+std::string lastEncoderName = "none";
 std::string pipelineError;
 std::unique_ptr<VoiceTrigger> voiceTrigger;
 VoiceStatus voiceFallbackStatus{false, "", "Voice recognition is unavailable."};
@@ -239,6 +246,7 @@ bool BuildPipeline(bool initializeAudio) {
     if (initializeAudio && audio) {
         audio->SetLanes(audioLanes);
         if (!captureDeviceId.empty()) audio->SetCaptureDevice(captureDeviceId);
+        if (gameProcessId) audio->SetGameProcess(gameProcessId);
         for (size_t i = 0; i < kAudioTrackCount; ++i) audio->SetSource(std::string(kAudioTrackOrder[i]), audioEnabled[i], 1.0f);
     }
     else { std::lock_guard lock(stateMutex); audio = std::move(audioCapture); }
@@ -248,7 +256,23 @@ bool BuildPipeline(bool initializeAudio) {
     // before replacing the VideoSource that owns that device.
     encoder.reset(); screenCapture.reset();
     screenCapture = std::move(screen); audioCapture = std::move(audio); encoder = std::move(nextEncoder);
-    ringBuffer = std::move(ring); audioBuffer.clear(); encodeWidth = outputWidth; encodeHeight = outputHeight; return true;
+    ringBuffer = std::move(ring); audioBuffer.clear(); encodeWidth = outputWidth; encodeHeight = outputHeight;
+    lastEncoderName = encoder->GetName(); pipelineReleased = false; return true;
+}
+
+// Frees everything capture holds while no game is running: the encoder, the
+// screen source with its duplication and D3D device, the audio source, and
+// every buffered packet. Settings and the voice trigger stay. The next
+// startReplayBuffer builds the pipeline again from the stored settings.
+void ReleasePipeline() {
+    StopCapture();
+    std::scoped_lock lock(stateMutex, encodeMutex);
+    // The encoder references the capture device, so it goes first (see BuildPipeline).
+    encoder.reset(); screenCapture.reset(); audioCapture.reset(); ringBuffer.reset();
+    std::deque<OwnedAudio>().swap(audioBuffer);
+    std::vector<EncodedPacket>().swap(previousVideo);
+    std::vector<OwnedAudio>().swap(previousAudio);
+    awaitingFirstKeyframe = false; pipelineError.clear(); pipelineReleased = true;
 }
 
 void Shutdown() {
@@ -282,6 +306,12 @@ Napi::Value Initialize(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env(); StopCapture();
     if (info.Length() > 1 && info[1].IsNumber()) displayId = info[1].As<Napi::Number>().Uint32Value();
     clipsDir = info.Length() && info[0].IsString() ? info[0].As<Napi::String>().Utf8Value() : (std::filesystem::temp_directory_path() / "Flash" / "Clips").string();
+    // initialize(dir, display, false) stores the settings and builds nothing;
+    // the first startReplayBuffer builds the pipeline.
+    if (info.Length() > 2 && info[2].IsBoolean() && !info[2].As<Napi::Boolean>().Value()) {
+        ReleasePipeline();
+        auto result = Napi::Object::New(env); result.Set("screenCapture", true); result.Set("deferred", true); return result;
+    }
     bool ok = BuildPipeline(true); GpuVendor vendor = DetectGpuVendor();
     std::lock_guard lock(stateMutex); auto result = Napi::Object::New(env);
     // A source is only reported when it actually opened. The microphone is
@@ -313,6 +343,7 @@ Napi::Value StartReplayBuffer(const Napi::CallbackInfo& info) {
     return Napi::Boolean::New(info.Env(), true);
 }
 Napi::Value StopReplayBuffer(const Napi::CallbackInfo& info) { StopCapture(); return info.Env().Undefined(); }
+Napi::Value ReleasePipelineBinding(const Napi::CallbackInfo& info) { ReleasePipeline(); return info.Env().Undefined(); }
 Napi::Value ResetReplayAfterResume(const Napi::CallbackInfo& info) {
     StopCapture();
     // The old packets and the quality/display-change fallback belong to the
@@ -357,7 +388,7 @@ Napi::Value SaveClip(const Napi::CallbackInfo& info) {
     // the encoder stopped, and a clip of something that happened minutes ago is
     // worse than no clip, because it looks like it worked.
     if (encoderDead.load()) { Napi::Error::New(info.Env(), "the video encoder stopped accepting frames").ThrowAsJavaScriptException(); return info.Env().Undefined(); }
-    { std::lock_guard lock(stateMutex); if (!ringBuffer) { Napi::Error::New(info.Env(), "capture system is not initialized").ThrowAsJavaScriptException(); return info.Env().Undefined(); }
+    { std::lock_guard lock(stateMutex); if (!ringBuffer) { Napi::Error::New(info.Env(), pipelineReleased ? "nothing is being recorded: no game is running" : "capture system is not initialized").ThrowAsJavaScriptException(); return info.Env().Undefined(); }
       if (awaitingFirstKeyframe && !previousVideo.empty()) {
           width = previousWidth; height = previousHeight; fps = previousFps; audio = previousAudio;
           RingBuffer previous(bufferSeconds, fps);
@@ -454,13 +485,14 @@ Napi::Value GetStatus(const Napi::CallbackInfo& info) {
     const auto audioError = audio ? audio->GetProcessError() : std::string{};
     const auto audioSources = audio ? audio->ListSources() : std::vector<AudioSourceInfo>{};
     std::lock_guard lock(stateMutex); auto result = Napi::Object::New(info.Env()); result.Set("recording", screenCapture && screenCapture->IsCapturing());
+    result.Set("released", pipelineReleased);
     const bool isEncoderDead = encoderDead.load();
     result.Set("captureHealthy", !isEncoderDead && screenCapture && screenCapture->IsHealthy());
     result.Set("capturePending", screenCapture && screenCapture->IsPending());
     result.Set("captureError", isEncoderDead ? "the video encoder stopped accepting frames"
         : (screenCapture ? screenCapture->GetCaptureError() : pipelineError));
     result.Set("captureBackend", screenCapture ? screenCapture->GetCaptureBackend() : "none");
-    result.Set("bufferSeconds", ringBuffer ? ringBuffer->GetDurationSeconds() : 0); result.Set("encoder", encoder ? encoder->GetName() : "none");
+    result.Set("bufferSeconds", ringBuffer ? ringBuffer->GetDurationSeconds() : 0); result.Set("encoder", encoder ? encoder->GetName() : lastEncoderName);
     result.Set("width", encodeWidth); result.Set("height", encodeHeight); result.Set("fps", quality.fps); result.Set("bitrateKbps", quality.bitrateKbps); result.Set("displayId", displayId);
     result.Set("audioMode", audioMode); auto tracks = Napi::Object::New(info.Env());
     for (size_t i = 0; i < kAudioTrackCount; ++i) tracks.Set(std::string(kAudioTrackOrder[i]), Napi::Boolean::New(info.Env(), audioEnabled[i]));
@@ -495,7 +527,8 @@ Napi::Value SetCurrentGame(const Napi::CallbackInfo& info) {
     const auto name = info[0].As<Napi::String>().Utf8Value();
     const uint32_t processId = name.empty() || info.Length() < 2 ? 0 : info[1].As<Napi::Number>().Uint32Value();
     AudioSource* audio; std::array<bool, kAudioTrackCount> enabled{};
-    { std::lock_guard lock(stateMutex); currentGame = name.empty() ? "Desktop" : name; audio = audioCapture.get(); enabled = audioEnabled; }
+    { std::lock_guard lock(stateMutex); currentGame = name.empty() ? "Desktop" : name; audio = audioCapture.get(); enabled = audioEnabled;
+      if (name.empty() || info.Length() > 1) gameProcessId = processId; }
     // PID zero rebuilds the startup loopback sources, so an exited game's audio
     // target cannot linger until another game happens to launch.
     if (audio && (name.empty() || info.Length() > 1)) {
@@ -560,8 +593,13 @@ Napi::Value ListAudioApps(const Napi::CallbackInfo& info) {
 }
 Napi::Value ListCaptureDevices(const Napi::CallbackInfo& info) {
     AudioSource* audio;
-    { std::lock_guard lock(stateMutex); audio = audioCapture.get(); }
+    bool released;
+    { std::lock_guard lock(stateMutex); audio = audioCapture.get(); released = pipelineReleased; }
     auto result = Napi::Array::New(info.Env());
+    // A released pipeline has no audio source; open a short-lived one so the
+    // microphone picker still lists devices.
+    std::unique_ptr<AudioSource> probe;
+    if (!audio && released) { probe = CreateAudioSource(); probe->Initialize(); audio = probe.get(); }
     if (!audio) return result;
     uint32_t i = 0;
     for (const auto& device : audio->ListCaptureDevices()) {
@@ -593,13 +631,14 @@ Napi::Value SetQuality(const Napi::CallbackInfo& info) {
     // must not tear the pipeline down and drop frames for nothing.
     { std::lock_guard lock(stateMutex); if (ringBuffer && next.height == quality.height && next.fps == quality.fps && next.bitrateKbps == quality.bitrateKbps) return info.Env().Undefined(); }
     if (next.height < 240 || next.height > 4320 || next.fps < 1 || next.fps > 240 || next.bitrateKbps < 500 || next.bitrateKbps > 200000) { Napi::RangeError::New(info.Env(), "quality values are out of range").ThrowAsJavaScriptException(); return info.Env().Undefined(); }
+    { std::lock_guard lock(stateMutex); if (pipelineReleased) { quality = next; return info.Env().Undefined(); } }
     bool running; { std::lock_guard lock(stateMutex); running = screenCapture && screenCapture->IsCapturing(); } StopCapture(); { std::lock_guard lock(stateMutex); previousVideo = ringBuffer ? ringBuffer->Flush() : std::vector<EncodedPacket>{}; previousAudio.assign(audioBuffer.begin(), audioBuffer.end()); previousWidth = encodeWidth; previousHeight = encodeHeight; previousFps = quality.fps; awaitingFirstKeyframe = running && !previousVideo.empty(); } Quality previous = quality; quality = next;
     if (!BuildPipeline(false)) { quality = previous; BuildPipeline(false); if (running) StartCaptureThreads(); Napi::Error::New(info.Env(), "failed to apply quality settings").ThrowAsJavaScriptException(); return info.Env().Undefined(); }
     if (running && !StartCaptureThreads()) { Napi::Error::New(info.Env(), "quality applied but capture restart failed").ThrowAsJavaScriptException(); return info.Env().Undefined(); } return info.Env().Undefined();
 }
 
 Napi::Value ListDisplays(const Napi::CallbackInfo& info) { auto result = Napi::Array::New(info.Env()); uint32_t i = 0; for (const auto& d : ListPlatformDisplays()) { auto value = Napi::Object::New(info.Env()); value.Set("id", d.id); value.Set("name", d.name); value.Set("width", d.width); value.Set("height", d.height); value.Set("isPrimary", d.isPrimary); value.Set("refreshHz", d.refreshHz); value.Set("x", d.x); value.Set("y", d.y); result.Set(i++, value); } return result; }
-Napi::Value SetDisplay(const Napi::CallbackInfo& info) { if (!info.Length() || !info[0].IsNumber()) { Napi::TypeError::New(info.Env(), "display id must be a number").ThrowAsJavaScriptException(); return info.Env().Undefined(); } uint32_t id = info[0].As<Napi::Number>().Uint32Value(); if (id >= ListPlatformDisplays().size()) { Napi::RangeError::New(info.Env(), "display id does not exist").ThrowAsJavaScriptException(); return info.Env().Undefined(); } bool running; { std::lock_guard lock(stateMutex); running = screenCapture && screenCapture->IsCapturing(); } StopCapture(); { std::lock_guard lock(stateMutex); previousVideo = ringBuffer ? ringBuffer->Flush() : std::vector<EncodedPacket>{}; previousAudio.assign(audioBuffer.begin(), audioBuffer.end()); previousWidth = encodeWidth; previousHeight = encodeHeight; previousFps = quality.fps; awaitingFirstKeyframe = running && !previousVideo.empty(); } uint32_t previous = displayId; displayId = id; if (!BuildPipeline(false)) { displayId = previous; BuildPipeline(false); if (running) StartCaptureThreads(); Napi::Error::New(info.Env(), "failed to switch display").ThrowAsJavaScriptException(); return info.Env().Undefined(); } if (running && !StartCaptureThreads()) Napi::Error::New(info.Env(), "display switched but capture restart failed").ThrowAsJavaScriptException(); return info.Env().Undefined(); }
+Napi::Value SetDisplay(const Napi::CallbackInfo& info) { if (!info.Length() || !info[0].IsNumber()) { Napi::TypeError::New(info.Env(), "display id must be a number").ThrowAsJavaScriptException(); return info.Env().Undefined(); } uint32_t id = info[0].As<Napi::Number>().Uint32Value(); if (id >= ListPlatformDisplays().size()) { Napi::RangeError::New(info.Env(), "display id does not exist").ThrowAsJavaScriptException(); return info.Env().Undefined(); } { std::lock_guard lock(stateMutex); if (pipelineReleased) { displayId = id; return info.Env().Undefined(); } } bool running; { std::lock_guard lock(stateMutex); running = screenCapture && screenCapture->IsCapturing(); } StopCapture(); { std::lock_guard lock(stateMutex); previousVideo = ringBuffer ? ringBuffer->Flush() : std::vector<EncodedPacket>{}; previousAudio.assign(audioBuffer.begin(), audioBuffer.end()); previousWidth = encodeWidth; previousHeight = encodeHeight; previousFps = quality.fps; awaitingFirstKeyframe = running && !previousVideo.empty(); } uint32_t previous = displayId; displayId = id; if (!BuildPipeline(false)) { displayId = previous; BuildPipeline(false); if (running) StartCaptureThreads(); Napi::Error::New(info.Env(), "failed to switch display").ThrowAsJavaScriptException(); return info.Env().Undefined(); } if (running && !StartCaptureThreads()) Napi::Error::New(info.Env(), "display switched but capture restart failed").ThrowAsJavaScriptException(); return info.Env().Undefined(); }
 
 Napi::Value SetVoiceEnabled(const Napi::CallbackInfo& info) {
     if (!info.Length() || !info[0].IsBoolean()) {
@@ -978,6 +1017,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
     capabilities.Set("perAppAudio", PlatformSupportsPerAppAudio());
     exports.Set("capabilities", capabilities);
     exports.Set("initialize", Napi::Function::New(env, Invoke<&AddonState::Initialize>, "Initialize", this)); exports.Set("startReplayBuffer", Napi::Function::New(env, Invoke<&AddonState::StartReplayBuffer>, "StartReplayBuffer", this)); exports.Set("stopReplayBuffer", Napi::Function::New(env, Invoke<&AddonState::StopReplayBuffer>, "StopReplayBuffer", this));
+        exports.Set("releasePipeline", Napi::Function::New(env, Invoke<&AddonState::ReleasePipelineBinding>, "ReleasePipelineBinding", this));
     exports.Set("resetReplayAfterResume", Napi::Function::New(env, Invoke<&AddonState::ResetReplayAfterResume>, "ResetReplayAfterResume", this));
     exports.Set("saveClip", Napi::Function::New(env, Invoke<&AddonState::SaveClip>, "SaveClip", this)); exports.Set("trimClip", Napi::Function::New(env, Invoke<&AddonState::TrimClipAsync>, "TrimClipAsync", this)); exports.Set("getStatus", Napi::Function::New(env, Invoke<&AddonState::GetStatus>, "GetStatus", this)); exports.Set("setCurrentGame", Napi::Function::New(env, Invoke<&AddonState::SetCurrentGame>, "SetCurrentGame", this)); exports.Set("setBufferLength", Napi::Function::New(env, Invoke<&AddonState::SetBufferLength>, "SetBufferLength", this)); exports.Set("exportClip", Napi::Function::New(env, Invoke<&AddonState::ExportClipBinding>, "ExportClipBinding", this)); exports.Set("setClipsDir", Napi::Function::New(env, Invoke<&AddonState::SetClipsDir>, "SetClipsDir", this));
     exports.Set("setQuality", Napi::Function::New(env, Invoke<&AddonState::SetQuality>, "SetQuality", this)); exports.Set("listDisplays", Napi::Function::New(env, Invoke<&AddonState::ListDisplays>, "ListDisplays", this)); exports.Set("setDisplay", Napi::Function::New(env, Invoke<&AddonState::SetDisplay>, "SetDisplay", this)); exports.Set("setAudioTracks", Napi::Function::New(env, Invoke<&AddonState::SetAudioTracks>, "SetAudioTracks", this));

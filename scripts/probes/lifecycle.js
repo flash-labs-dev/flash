@@ -33,7 +33,8 @@ function namedFunction(name) {
   const trayContext = {
     tray: { setContextMenu(menu) { items.push(...menu) }, setToolTip() {} },
     Menu: { buildFromTemplate: template => template }, mainWindow: window,
-    isRecording: false, captureAddon: null, shell: {}, app: { quit() {}, isReady: () => true },
+    isRecording: false, currentGame: null, manualRecordingOverride: null,
+    captureAddon: null, shell: {}, app: { quit() {}, isReady: () => true },
     activeClipsFolder() { return '' },
   }
   execute([namedFunction('showMainWindow'), namedFunction('updateTrayMenu')], trayContext)

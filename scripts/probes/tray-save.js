@@ -19,6 +19,7 @@ for (const recording of [false, true]) {
     tray: { setContextMenu(value) { menu = value }, setToolTip(value) { tooltip = value } },
     Menu: { buildFromTemplate: template => template },
     isRecording: recording,
+    currentGame: recording ? 'Test Game' : null, manualRecordingOverride: null,
     showMainWindow() {},
     saveClipNow() { saves++; return Promise.resolve({ path: 'saved.mp4' }) },
     activeClipsFolder() { return '' },
@@ -27,7 +28,8 @@ for (const recording of [false, true]) {
   }
   runInNewContext(code, context)
   context.updateTrayMenu()
-  assert.match(tooltip, recording ? /Recording/ : /stopped/, 'tray tooltip follows replay buffer state')
+  assert.match(tooltip, recording ? /Recording \(Test Game\)/ : /Waiting for a game/, 'tray tooltip follows replay buffer state')
+  assert.ok(menu.find(entry => entry.label === tooltip), 'tray menu shows the same status')
   const item = menu.find(entry => entry.label === 'Save Replay Clip')
   assert.ok(item, 'tray must offer Save Replay Clip')
   assert.equal(item.enabled, recording, 'save action follows replay buffer state')
