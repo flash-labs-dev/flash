@@ -20,7 +20,7 @@ const methods = [
   [api, 'onPlaybackVisibility', 'playback-visibility'],
   [api, 'onRecordingState', 'recording-state'], [api, 'onHotkeyClip', 'hotkey-clip'],
   [api, 'onClipSavedRefresh', 'clip-saved-refresh'],
-  [api, 'onNavigate', 'navigate'], [api, 'onPlayClipSound', 'play-clip-sound'],
+  [api, 'onNavigate', 'navigate'], [api, 'onShowGameClips', 'show-game-clips'], [api, 'onPlayClipSound', 'play-clip-sound'],
   [api, 'onGameDetected', 'game-detected'], [api.capture, 'onSaveState', 'clip-save-state'],
 ]
 for (const [owner, method, channel] of methods) {
@@ -37,4 +37,4 @@ for (const [owner, method, channel] of methods) {
   }
   assert.equal(calls, 2)
 }
-console.log('PASS: all 8 preload subscriptions clean up across repeated mounts')
+console.log('PASS: all 9 preload subscriptions clean up across repeated mounts')
