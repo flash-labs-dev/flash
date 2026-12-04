@@ -352,9 +352,12 @@ function applyInstallerAutostartRequest() {
 
 type CaptureAddon = {
   setPortalRestoreToken?(token: string, callback: (token: string) => void): void
-  initialize(clipsDir: string, displayId?: number): { error?: string }
+  // build=false stores the settings and builds nothing until startReplayBuffer.
+  initialize(clipsDir: string, displayId?: number, build?: boolean): { error?: string }
   startReplayBuffer(): boolean
   stopReplayBuffer(): void
+  // Stops capture and frees the encoder, capture devices and buffers.
+  releasePipeline?(): void
   resetReplayAfterResume?(): boolean
   // seconds omitted = the whole buffer, exactly as before.
   saveClip(seconds?: number): Promise<{ path: string; duration: number; game: string }>
@@ -594,6 +597,13 @@ let gameStopTimer: ReturnType<typeof setTimeout> | null = null
 let gameStopAt: number | null = null
 let manualRecordingOverride: boolean | null = null
 
+// Windows frees the whole capture pipeline while no game runs; the next start
+// rebuilds it. Linux only stops, so the portal is not asked again every game.
+function stopOrReleaseCapture() {
+  if (process.platform === 'win32' && captureAddon?.releasePipeline) captureAddon.releasePipeline()
+  else captureAddon?.stopReplayBuffer()
+}
+
 function reconcileRecordingGate(immediateIdle = false) {
   if (gameStopTimer) { clearTimeout(gameStopTimer); gameStopTimer = null }
   const decision = decideRecordingGate({
@@ -609,7 +619,7 @@ function reconcileRecordingGate(immediateIdle = false) {
       setRecordingState(readRecordingState(), `Could not start the replay buffer: ${saveError(error)}`)
     }
   } else if (decision.action === 'stop') {
-    try { captureAddon?.stopReplayBuffer(); setRecordingState(false) }
+    try { stopOrReleaseCapture(); setRecordingState(false) }
     catch (error) { console.warn('Could not stop the replay buffer', error); setRecordingState(readRecordingState()) }
   }
   if (gameStopAt !== null) gameStopTimer = setTimeout(() => reconcileRecordingGate(), Math.max(0, gameStopAt - Date.now()))
@@ -1187,7 +1197,10 @@ async function runSaveClip(seconds?: number): Promise<{ path?: string; duration?
     return { error: message }
   }
   if (!captureAddon) { showSaveError('clip', 'Capture engine not available'); return { error: 'Capture engine not available' } }
-  if (!isRecording) { showSaveError('clip', 'Replay buffer is not running'); return { error: 'Replay buffer is not running' } }
+  if (!isRecording) {
+    const message = !settings.alwaysRecord && !currentGame ? 'Nothing to save: Flash records only while a game is running' : 'Replay buffer is not running'
+    showSaveError('clip', message); return { error: message }
+  }
 
   // Ask the engine rather than trusting our own flag. If capture died since the
   // last watchdog tick, the buffer holds stale frames and saving it would hand
@@ -3113,7 +3126,8 @@ app.on('ready', () => {
       saveSettings()
     }
     try {
-      const status = captureAddon.initialize(activeClipsFolder(), sessionDisplayId)
+      // With Always record off, Windows builds the pipeline only when a game starts.
+      const status = captureAddon.initialize(activeClipsFolder(), sessionDisplayId, settings.alwaysRecord || process.platform !== 'win32')
       if (status.error) {
         console.warn('Capture init warning:', status.error)
         captureStatusError = status.error
