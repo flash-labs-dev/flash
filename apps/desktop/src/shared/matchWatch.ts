@@ -11,9 +11,14 @@
 
 export type MatchResult = 'win' | 'loss' | 'draw' | null
 
+// Big scoreline for the recap: your team on the left when known, each side in its team colour.
+export interface MatchScore { left: number; right: number; leftColor: string; rightColor: string }
+export const TEAM_COLORS = { blue: '#3D8BFF', orange: '#FF8A2A', ct: '#5AA0E6', t: '#E3A63C' }
+
 export interface MatchEnd {
   game: string
   result: MatchResult
+  score?: MatchScore | null
   meta: string
   // [value, label] pairs, at most four, already formatted for the card.
   stats: [string, string][]
@@ -104,10 +109,13 @@ export function createCs2Tracker() {
       const teams = !CS2_NO_TEAMS.has(mode)
       const result: MatchResult = !teams || mine === null || theirs === null ? null
         : mine > theirs ? 'win' : mine < theirs ? 'loss' : 'draw'
-      const score = !teams ? '' : mine !== null && theirs !== null ? `${mine} – ${theirs}` : `${ct} – ${t}`
+      // Your side first; CT first when Flash never saw which side you were on.
+      const score: MatchScore | null = !teams ? null : own?.team === 'T'
+        ? { left: t, right: ct, leftColor: TEAM_COLORS.t, rightColor: TEAM_COLORS.ct }
+        : { left: ct, right: t, leftColor: TEAM_COLORS.ct, rightColor: TEAM_COLORS.t }
       return {
-        game: 'CS2', result,
-        meta: [CS2_MODES[mode] ?? titleCase(mode), cs2MapLabel(str(map.name)), score].filter(Boolean).join(' · '),
+        game: 'CS2', result, score,
+        meta: [CS2_MODES[mode] ?? titleCase(mode), cs2MapLabel(str(map.name))].filter(Boolean).join(' · '),
         stats: own ? [[`${own.kills}/${own.deaths}/${own.assists}`, 'K/D/A'], [String(own.mvps), 'MVPs'], [String(own.score), 'Score']] : [],
         playedSec: startedAt ? Math.max(0, Math.round((nowMs - startedAt) / 1000)) : null,
       }
@@ -268,17 +276,17 @@ export function createRocketLeagueTracker() {
       const teams: Record<string, any>[] = Array.isArray(game.Teams) ? game.Teams.map(obj) : []
       const score = (team: number) => num(teams.find(entry => num(entry.TeamNum) === team)?.Score)
 
-      let meta = ''
-      if (teams.length >= 2) {
-        meta = myTeam !== null ? `${score(myTeam)} – ${score(1 - myTeam)}`
-          : `${str(teams[0].Name) || 'Blue'} ${score(0)} – ${score(1)} ${str(teams[1].Name) || 'Orange'}`
-      }
-      if (game.bOvertime) meta = [meta, 'Overtime'].filter(Boolean).join(' · ')
+      // Your team first; blue first when spectating with no view target.
+      const colour = (team: number) => team === 1 ? TEAM_COLORS.orange : TEAM_COLORS.blue
+      const left = myTeam ?? 0
+      const scoreline: MatchScore | null = teams.length >= 2
+        ? { left: score(left), right: score(1 - left), leftColor: colour(left), rightColor: colour(1 - left) } : null
 
       return {
         game: 'Rocket League',
         result: myTeam === null || winner === null ? null : myTeam === winner ? 'win' : 'loss',
-        meta,
+        score: scoreline,
+        meta: game.bOvertime ? 'Overtime' : '',
         stats: me ? [[String(num(me.Goals)), 'Goals'], [String(num(me.Assists)), 'Assists'], [String(num(me.Saves)), 'Saves']] : [],
         playedSec: startedAt ? Math.max(0, Math.round((nowMs - startedAt) / 1000)) : null,
       }

@@ -1,5 +1,5 @@
 import { getTheme, WINDOW_TOKENS } from './themes.ts'
-import type { MatchResult } from './matchWatch.ts'
+import type { MatchResult, MatchScore } from './matchWatch.ts'
 
 function style(theme: string, font: string) {
   const t = getTheme(theme)
@@ -82,6 +82,8 @@ const WIN = '#3DDC84'
 export interface RecapCard {
   game: string
   result: MatchResult
+  // Team-coloured scoreline (CS2, Rocket League); null when the game has none.
+  score?: MatchScore | null
   // True when a watcher reported the end; false for the game-closed fallback.
   fromMatch: boolean
   meta: string
@@ -112,43 +114,54 @@ export function recapResultLabel(card: Pick<RecapCard, 'result' | 'fromMatch'>) 
 // "recap:done" (the timer ran out). The main process starts the timer with
 // window.startRecap() once the window is sized and visible, so the 5 seconds
 // are not spent loading. Hovering pauses it.
-export function recapHtml(theme: string, font: string, card: RecapCard) {
+export function recapHtml(theme: string, font: string, card: RecapCard, logo = '') {
   const t = getTheme(theme)
   const played = formatPlayed(card.playedSec)
-  const saved = card.clips
-    ? `${card.clips} clip${card.clips === 1 ? '' : 's'}${card.marks ? ` · ${card.marks} mark${card.marks === 1 ? '' : 's'}` : ''} saved`
-    : ''
-  const stats = card.stats.slice(0, 3).concat(played ? [[played, 'Played']] : [])
+  const label = recapResultLabel(card)
+  const badge = card.result === 'win' ? ['W', 'win'] : card.result === 'loss' ? ['L', 'loss'] : card.result === 'draw' ? ['D', 'draw'] : null
+  const score = card.score
+  // Medal-style hero: a filled W/L badge beside the big team-coloured score; games without a
+  // scoreline (League, the game-closed fallback) show the result word instead.
+  const hero = score
+    ? `<div class="score" aria-label="${escapeHtml(`${label}, ${score.left} to ${score.right}`)}"><b style="color:${escapeHtml(score.leftColor)}">${score.left}</b><i>–</i><b style="color:${escapeHtml(score.rightColor)}">${score.right}</b></div>`
+    : `<div class="word ${badge?.[1] ?? ''}">${escapeHtml(label)}</div>`
+  const sub = [card.meta || (card.fromMatch ? '' : 'Game closed'), played ? `Played ${played}` : ''].filter(Boolean).join(' · ')
+  const stats = card.stats.slice(0, 3)
+  const marks = card.marks ? `<small>${card.marks} mark${card.marks === 1 ? '' : 's'}</small>` : ''
   const media = card.clips && card.clipUrl
     ? `<div class="clip"><video src="${escapeHtml(card.clipUrl)}" muted autoplay loop playsinline disablepictureinpicture></video>
         <div class="tag"><span class="chip live">Clip 1 of ${card.clips}</span><span class="chip">Muted</span></div></div>`
-    : `<div class="empty"><div><b>${escapeHtml(played || '0:00')}</b>played, no clips this time</div></div>`
-  const resultClass = card.result === 'win' ? 'win' : card.result === 'loss' ? 'loss' : ''
-  const meta = card.meta || (card.fromMatch ? '' : 'Game closed')
+    : ''
 
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>recap</title><style>${style(theme, font)}
-    .card{overflow:hidden;animation:enter .16s ease-out}
+    .card{overflow:hidden;animation:enter .16s ease-out;text-align:center}
     .timer{height:3px;background:${t.field}}
     .timer i{display:block;height:100%;width:100%;background:${t.accent};transform-origin:left}
-    .clip{position:relative;aspect-ratio:16/9;background:#000;overflow:hidden}
+    .body{padding:14px 14px 14px}
+    .logo{height:26px;display:flex;align-items:center;justify-content:center;gap:7px}
+    .logo img{width:22px;height:22px;border-radius:6px}
+    .logo span{font-size:15px;font-weight:800;letter-spacing:.26em;margin-right:-.26em}
+    .kicker{margin-top:6px;color:${t.muted}}
+    .hero{display:flex;align-items:center;justify-content:center;gap:12px;margin:10px 0 4px;min-height:52px}
+    .badge{width:30px;height:30px;border-radius:7px;display:grid;place-items:center;font-size:16px;font-weight:800;flex-shrink:0}
+    .badge.win{background:${WIN};color:#05200F}.badge.loss{background:${t.alert};color:#fff}.badge.draw{background:${t.muted};color:${t.bg}}
+    .score{display:flex;align-items:center;gap:10px;font-size:46px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+    .score i{font-style:normal;font-size:30px;line-height:1;color:${t.muted};font-weight:400;transform:translateY(-2px)}
+    .word{font-size:28px;font-weight:700;line-height:1;text-transform:uppercase;letter-spacing:-.005em}
+    .word.win{color:${WIN}}.word.loss{color:${t.alert}}
+    .sub{font-size:12px;color:${t.muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1em}
+    .stats{display:grid;grid-template-columns:repeat(${Math.max(1, stats.length)},minmax(0,1fr));gap:6px;margin-top:12px}
+    .stats div{background:${t.panel};border:1px solid ${t.edge};border-radius:${WINDOW_TOKENS.control}px;padding:8px 6px;min-width:0}
+    .stats b{display:block;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .stats span{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:${t.muted}}
+    .total{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:9px 12px;background:${t.panel};border:1px solid ${t.edge};border-radius:${WINDOW_TOKENS.control}px;text-align:left}
+    .total .label{color:${t.muted}}.total .label small{margin-left:8px;letter-spacing:.08em;opacity:.8}
+    .total b{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+    .clip{position:relative;aspect-ratio:16/9;background:#000;overflow:hidden;border-radius:${WINDOW_TOKENS.control}px;margin-top:10px}
     .clip video{width:100%;height:100%;object-fit:cover;display:block}
     .tag{position:absolute;left:8px;bottom:8px;display:flex;gap:6px}
     .chip{font-size:10px;font-weight:600;letter-spacing:${WINDOW_TOKENS.tracking};text-transform:uppercase;background:${t.bg}d1;border:1px solid ${t.edge};border-radius:4px;padding:3px 6px}
     .chip.live::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:${t.accent};margin-right:5px;vertical-align:1px}
-    .empty{display:grid;place-items:center;height:96px;background:${t.panel};color:${t.muted};font-size:13px;text-align:center;padding:12px}
-    .empty b{display:block;color:${t.fg};font-size:22px;font-weight:600;letter-spacing:.02em;margin-bottom:2px;font-variant-numeric:tabular-nums}
-    .body{padding:12px 14px 14px}
-    .label{color:${t.muted}}
-    .head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
-    .head .label:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .head .label:last-child{flex-shrink:0}
-    .result{font-size:26px;font-weight:600;line-height:.92;text-transform:uppercase;letter-spacing:-.005em;margin:6px 0 4px}
-    .result.win{color:${WIN}}.result.loss{color:${t.alert}}
-    .meta{font-size:12px;color:${t.muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1em}
-    .stats{display:grid;grid-template-columns:repeat(${Math.max(1, stats.length)},minmax(0,1fr));gap:1px;background:${t.edge};border:1px solid ${t.edge};border-radius:${WINDOW_TOKENS.control}px;overflow:hidden;margin-top:10px}
-    .stats div{background:${t.panel};padding:7px 8px;min-width:0}
-    .stats b{display:block;font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .stats span{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:${t.muted}}
     .acts{display:flex;gap:8px;margin-top:12px}
     .acts button{flex:1;min-height:34px;border-radius:${WINDOW_TOKENS.control}px;font:500 13px Geist,system-ui,sans-serif;cursor:pointer;border:1px solid ${t.edge};background:${t.field};color:${t.fg}}
     .acts button:hover{background:${t.hover}}
@@ -156,12 +169,15 @@ export function recapHtml(theme: string, font: string, card: RecapCard) {
     .acts .pri:hover{background:${t.accent};filter:brightness(1.1)}
     @keyframes enter{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
   </style></head><body><div class="surface card" id="card" role="dialog" aria-label="Match recap">
-    <div class="timer"><i id="bar"></i></div>${media}
+    <div class="timer"><i id="bar"></i></div>
     <div class="body">
-      <div class="head"><span class="label">${escapeHtml(card.game)}</span><span class="label">${escapeHtml(saved)}</span></div>
-      <div class="result ${resultClass}">${escapeHtml(recapResultLabel(card))}</div>
-      <div class="meta">${escapeHtml(meta)}</div>
-      ${card.stats.length ? `<div class="stats">${stats.map(([value, label]) => `<div><b>${escapeHtml(value)}</b><span>${escapeHtml(label)}</span></div>`).join('')}</div>` : ''}
+      <div class="logo">${logo ? `<img src="${escapeHtml(logo)}" alt="">` : ''}<span>FLASH</span></div>
+      <div class="label kicker">Your last match · ${escapeHtml(card.game)}</div>
+      <div class="hero">${badge ? `<span class="badge ${badge[1]}" aria-hidden="true">${badge[0]}</span>` : ''}${hero}</div>
+      <div class="sub">${escapeHtml(sub)}</div>
+      ${stats.length ? `<div class="stats">${stats.map(([value, name]) => `<div><b>${escapeHtml(value)}</b><span>${escapeHtml(name)}</span></div>`).join('')}</div>` : ''}
+      <div class="total"><span class="label">Total clips${marks}</span><b>${card.clips}</b></div>
+      ${media}
       <div class="acts">${card.clips ? '<button type="button" class="pri" id="open">Open in library</button>' : ''}<button type="button" id="dismiss">Dismiss</button></div>
     </div></div>
     <script>{

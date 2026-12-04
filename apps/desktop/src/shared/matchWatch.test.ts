@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import {
-  createCs2Tracker, createLeagueTracker, createRocketLeagueTracker, createJsonStreamSplitter,
+  TEAM_COLORS, createCs2Tracker, createLeagueTracker, createRocketLeagueTracker, createJsonStreamSplitter,
   enableRocketLeagueStats, cs2GsiConfig, cs2MapLabel,
 } from './matchWatch.ts'
 import { formatPlayed, recapBounds, recapHtml, recapResultLabel, RECAP_WIDTH, type RecapCard } from './windowTemplates.ts'
@@ -21,7 +21,8 @@ import { formatPlayed, recapBounds, recapHtml, recapResultLabel, RECAP_WIDTH, ty
   assert.equal(cs2.feed(post('live', 12, 9, { steamid: 'someone-else', team: 'T', match_stats: { kills: 1 } }), 70_000), null)
   const end = cs2.feed(post('gameover', 13, 9, { steamid: 'someone-else', team: 'T' }), 2_469_000)
   assert.deepEqual(end, {
-    game: 'CS2', result: 'win', meta: 'Competitive · Mirage · 13 – 9',
+    game: 'CS2', result: 'win', score: { left: 13, right: 9, leftColor: TEAM_COLORS.ct, rightColor: TEAM_COLORS.t },
+    meta: 'Competitive · Mirage',
     stats: [['24/15/6', 'K/D/A'], ['3', 'MVPs'], ['61', 'Score']], playedSec: 2468,
   })
   // Repeated gameover posts are the same ending.
@@ -35,13 +36,16 @@ import { formatPlayed, recapBounds, recapHtml, recapResultLabel, RECAP_WIDTH, ty
   tPlayer.feed(post('live', 0, 0, { team: 'T' }), 0)
   assert.equal(tPlayer.feed(post('gameover', 13, 9, { team: 'T' }), 1000)?.result, 'loss')
   assert.equal(tPlayer.feed(post('live', 0, 0, { team: 'T' }), 2000), null)
-  assert.equal(tPlayer.feed(post('gameover', 12, 12, { team: 'T' }), 3000)?.meta, 'Competitive · Mirage · 12 – 12')
+  const tDraw = tPlayer.feed(post('gameover', 12, 12, { team: 'T' }), 3000)
+  assert.equal(tDraw?.result, 'draw')
+  assert.deepEqual(tDraw?.score, { left: 12, right: 12, leftColor: TEAM_COLORS.t, rightColor: TEAM_COLORS.ct }, 'T side shows its own score first')
 
   const dm = createCs2Tracker()
   dm.feed({ ...post('live', 0, 0), map: { mode: 'deathmatch', name: 'de_dust2', phase: 'live' } }, 0)
   const dmEnd = dm.feed({ ...post('live', 0, 0), map: { mode: 'deathmatch', name: 'de_dust2', phase: 'gameover' } }, 600_000)
   assert.equal(dmEnd?.result, null)
   assert.equal(dmEnd?.meta, 'Deathmatch · Dust2')
+  assert.equal(dmEnd?.score, null, 'deathmatch has no team score')
 
   assert.equal(cs2MapLabel('cs_office'), 'Office')
   assert.equal(cs2MapLabel('de_ancient_night'), 'Ancient Night')
@@ -112,7 +116,7 @@ import { formatPlayed, recapBounds, recapHtml, recapResultLabel, RECAP_WIDTH, ty
   assert.equal(rocket.feed({ Event: 'UpdateState', Data: JSON.stringify(state(4, 2).Data) }, 412_000), null)
   const end = rocket.feed({ Event: 'MatchEnded', Data: { MatchGuid: 'm1', WinnerTeamNum: 0 } }, 412_000)
   assert.deepEqual(end, {
-    game: 'Rocket League', result: 'win', meta: '4 – 2',
+    game: 'Rocket League', result: 'win', score: { left: 4, right: 2, leftColor: TEAM_COLORS.blue, rightColor: TEAM_COLORS.orange }, meta: '',
     stats: [['2', 'Goals'], ['1', 'Assists'], ['3', 'Saves']], playedSec: 412,
   })
   assert.equal(rocket.feed({ Event: 'MatchEnded', Data: { WinnerTeamNum: 0 } }, 413_000), null)
@@ -124,7 +128,8 @@ import { formatPlayed, recapBounds, recapHtml, recapResultLabel, RECAP_WIDTH, ty
   watched.feed(noTarget, 0)
   const neutral = watched.feed({ Event: 'MatchEnded', Data: { WinnerTeamNum: 1 } }, 1000)
   assert.equal(neutral?.result, null)
-  assert.equal(neutral?.meta, 'Blue 1 – 3 Orange · Overtime')
+  assert.equal(neutral?.meta, 'Overtime')
+  assert.deepEqual(neutral?.score, { left: 1, right: 3, leftColor: TEAM_COLORS.blue, rightColor: TEAM_COLORS.orange })
 }
 
 // ── Recap card ──
@@ -146,16 +151,31 @@ import { formatPlayed, recapBounds, recapHtml, recapResultLabel, RECAP_WIDTH, ty
   assert.ok(html.includes('A &amp; B'))
   assert.ok(html.includes('a &quot;b&quot;.mp4'))
   assert.ok(html.includes('#4D7CFE'), 'cobalt accent')
-  assert.ok(html.includes('2 clips · 1 mark saved'))
-  assert.ok(html.includes('<b>1:01</b><span>Played</span>'))
+  assert.ok(html.includes('Total clips<small>1 mark</small></span><b>2</b>'))
+  assert.ok(html.includes('A &amp; B · Played 1:01'), 'play time is a small secondary line')
+  assert.ok(!html.includes('<span>Played</span>'), 'no duplicate play-time tile')
+  assert.ok(html.includes('class="badge win"') && html.includes('>VICTORY<') === false)
+  assert.ok(html.includes('<span>FLASH</span>'), 'wordmark when no logo is passed')
   assert.ok(html.includes('id="open"'))
   assert.ok(html.includes('muted autoplay loop'))
 
   const empty = recapHtml('blood', '', { ...card, game: 'Rainbow Six Siege', result: null, fromMatch: false, meta: '', stats: [], clips: 0, marks: 0, clipUrl: null, playedSec: 4360 })
-  assert.ok(empty.includes('<b>1:12:40</b>played, no clips this time'))
-  assert.ok(empty.includes('Game closed'))
+  assert.ok(empty.includes('Game closed · Played 1:12:40'))
+  assert.ok(empty.includes('Total clips</span><b>0</b>'), 'zero clips still shows the row')
+  assert.ok(empty.includes('class="word ">Session over'))
+  assert.ok(!empty.includes('class="badge'), 'no badge without a result')
   assert.ok(!empty.includes('id="open"'), 'nothing to open with no clips')
   assert.ok(!empty.includes('<video'))
+
+  const rl = recapHtml('cobalt', '', { ...card, game: 'Rocket League', result: 'win', meta: '', stats: [['1', 'Goals'], ['0', 'Assists'], ['1', 'Saves']],
+    score: { left: 2, right: 1, leftColor: '#3D8BFF', rightColor: '#FF8A2A' }, playedSec: 363, clips: 0, marks: 0, clipUrl: null }, 'data:image/png;base64,AAAA')
+  assert.ok(rl.includes('<b style="color:#3D8BFF">2</b><i>–</i><b style="color:#FF8A2A">1</b>'))
+  assert.ok(rl.includes('class="badge win" aria-hidden="true">W<'))
+  assert.ok(rl.includes('Your last match · Rocket League'))
+  assert.ok(rl.includes('<img src="data:image/png;base64,AAAA" alt=""><span>FLASH</span>'))
+  assert.ok(rl.includes('>Played 6:03<'))
+  const league = recapHtml('cobalt', '', { ...card, game: 'League of Legends', result: 'loss', score: null, meta: "Summoner's Rift · Ahri", clips: 0, clipUrl: null })
+  assert.ok(league.includes('class="badge loss" aria-hidden="true">L<') && league.includes('class="word loss">Defeat'))
 
   const area = { x: 0, y: 0, width: 1920, height: 1040 }
   assert.deepEqual(recapBounds(area, 'top-right', null, 380), { width: RECAP_WIDTH, height: 380, x: 1920 - RECAP_WIDTH - 16, y: 16 })

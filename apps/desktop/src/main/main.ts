@@ -1827,7 +1827,15 @@ function showRecap(card: RecapCard, gameRunning: boolean) {
       if (!recap.isDestroyed()) recap.close()
     }
   })
-  recap.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(recapHtml(settings.theme, uiFont(), card))}`)
+  recap.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(recapHtml(settings.theme, uiFont(), card, recapLogo()))}`)
+}
+
+// The theme's app icon, shrunk to 52px (26px at 2x) so the card carries a few KB, not the 100 KB source.
+function recapLogo() {
+  try {
+    const icon = nativeImage.createFromPath(resource(`assets/icons/${settings.theme}.png`, `assets/icons/${settings.theme}.png`))
+    return icon.isEmpty() ? '' : icon.resize({ width: 52, height: 52, quality: 'best' }).toDataURL()
+  } catch { return '' }
 }
 
 function openGameInLibrary(game: string) {
