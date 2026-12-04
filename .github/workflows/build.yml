@@ -83,6 +83,30 @@ jobs:
             release/latest-linux.yml
           if-no-files-found: error
 
+  tauri-linux:
+    runs-on: ubuntu-24.04
+    env:
+      PKG_CONFIG_PATH: ${{ github.workspace }}/build/linux-media/lib/pkgconfig
+      LD_LIBRARY_PATH: ${{ github.workspace }}/build/linux-media/lib
+      FLASH_MEDIA_PREFIX: ${{ github.workspace }}/build/linux-media
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '24.19.0'
+      - uses: pnpm/action-setup@v4.1.0
+        with:
+          version: '11.20.0'
+      - name: Install native and Tauri build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config nasm patchelf libpipewire-0.3-dev libglib2.0-dev libva-dev libopenh264-dev libwayland-dev wayland-protocols libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev libssl-dev zlib1g-dev
+      - run: bash scripts/build-linux-media.sh
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @flash/tauri vite build
+      - run: cargo build --release -p flash
+      - run: cargo test --workspace
+
   # Pushing a version tag (v0.1.0-beta.2) publishes the release. The yml files
   # are what installed copies of Flash read to find the new version.
   release:
