@@ -31,6 +31,7 @@ import { clipMarkOffsets, recordClipMark, transferClipMarks } from '../shared/cl
 import { isInsideRoot, samePath } from '../shared/clipsRoot'
 import { isStalePartialClip } from '../shared/partialClips'
 import { sanitise } from '../shared/sanitise'
+import { decideRecordingGate, recordingCandidate } from '../shared/recordingGate'
 import { saveError } from '../shared/saveError'
 import { outputSpaceError } from '../shared/outputSpace'
 import { repeatGate } from '../shared/repeatGate'
@@ -101,6 +102,7 @@ const DEFAULTS = {
   recapPosition: 'top-right' as 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right',
   quality: '1080p 60fps',
   bufferLength: 30,
+  alwaysRecord: false,
   audioCapture: true,
   audioTracks: DEFAULT_AUDIO_TRACKS as AudioTracksSetting,
   audioLanes: DEFAULT_AUDIO_LANES as AudioLanesSetting,
@@ -588,6 +590,30 @@ let currentGame: string | null = null
 let currentGamePid = 0
 const ignoredExecutables = new Set<string>()
 let gameDetectorInterval: ReturnType<typeof setInterval> | null = null
+let gameStopTimer: ReturnType<typeof setTimeout> | null = null
+let gameStopAt: number | null = null
+let manualRecordingOverride: boolean | null = null
+
+function reconcileRecordingGate(immediateIdle = false) {
+  if (gameStopTimer) { clearTimeout(gameStopTimer); gameStopTimer = null }
+  const decision = decideRecordingGate({
+    alwaysRecord: settings.alwaysRecord, game: currentGame, recording: isRecording,
+    manualOverride: manualRecordingOverride, stopAt: gameStopAt, now: Date.now(), immediateIdle,
+  })
+  gameStopAt = decision.stopAt
+  if (decision.action === 'start') {
+    try {
+      const started = captureAddon?.startReplayBuffer() ?? false
+      setRecordingState(started, started ? undefined : 'Could not start the replay buffer. Check the clips folder and drive.')
+    } catch (error) {
+      setRecordingState(readRecordingState(), `Could not start the replay buffer: ${saveError(error)}`)
+    }
+  } else if (decision.action === 'stop') {
+    try { captureAddon?.stopReplayBuffer(); setRecordingState(false) }
+    catch (error) { console.warn('Could not stop the replay buffer', error); setRecordingState(readRecordingState()) }
+  }
+  if (gameStopAt !== null) gameStopTimer = setTimeout(() => reconcileRecordingGate(), Math.max(0, gameStopAt - Date.now()))
+}
 
 // ── Clip Management ──────────────────────────────────────────────────────────
 
@@ -1376,6 +1402,13 @@ function detectCurrentGame(current: ProcessSnapshot | null = snapshot()): Detect
       .sort((a, b) => b.workingSet - a.workingSet)[0]
     return game ? { name: `Steam ${game.steamAppId}`, pid: game.pid, exe: game.exe, path: game.path } : null
   }
+  if (process.platform === 'win32') {
+    const focused = current.processes.find(entry => entry.pid === current.foregroundPid)
+    if (recordingCandidate(focused, {
+      fullscreen: current.foregroundFullscreen === true, ownPid: process.pid,
+      known: knownOrAnswered, folder: installFolder,
+    })) return { name: focused!.exe.replace(/\.exe$/i, ''), pid: focused!.pid, exe: focused!.exe, path: focused!.path }
+  }
   return null
 }
 
@@ -1384,7 +1417,7 @@ function startGameDetection() {
   const poll = () => {
     const current = snapshot()
     const game = detectCurrentGame(current)
-    watchForUnknownGame(current, game)
+    watchForUnknownGame(current, game && GAME_DB[game.exe.toLowerCase()] ? game : null)
     // Re-arm on a PID change too — relaunching a game keeps the name but the old
     // process tree is gone, and audio would stay bound to a dead PID.
     // `game?.name` is undefined when nothing runs and currentGame is null, so
@@ -1396,6 +1429,7 @@ function startGameDetection() {
       if (typeof recapDetectedGame === 'function') recapDetectedGame(currentGame, game)
       currentGame = game?.name ?? null
       currentGamePid = game?.pid ?? 0
+      manualRecordingOverride = null
       if (game) {
         applyCaptureSettings(game.name)
         try { captureAddon?.setCurrentGame(game.name, game.pid) }
@@ -1406,6 +1440,8 @@ function startGameDetection() {
         catch (error) { console.warn('Could not clear game audio target', error) }
       }
       mainWindow?.webContents.send('game-detected', currentGame)
+      reconcileRecordingGate()
+      updateTrayMenu()
       updateOverlay()
     }
   }
@@ -1414,6 +1450,7 @@ function startGameDetection() {
 }
 
 function stopGameDetection() {
+  if (gameStopTimer) { clearTimeout(gameStopTimer); gameStopTimer = null }
   if (gameDetectorInterval) {
     clearInterval(gameDetectorInterval)
     gameDetectorInterval = null
@@ -1855,10 +1892,14 @@ function createTray() {
 
 function updateTrayMenu() {
   if (!tray) return
-  tray.setToolTip(isRecording ? 'Flash — Recording' : 'Flash — Replay buffer stopped')
+  const status = isRecording ? `Flash — Recording (${currentGame ?? 'Desktop'})`
+    : currentGame || manualRecordingOverride === false ? 'Flash — Paused' : 'Flash — Waiting for a game'
+  tray.setToolTip(status)
   const contextMenu = Menu.buildFromTemplate([
     { label: 'Show Flash', click: showMainWindow },
+    { label: status, enabled: false },
     { label: isRecording ? 'Stop Replay Buffer' : 'Start Replay Buffer', click: () => {
+      const wasRecording = isRecording
       if (isRecording) {
         try {
           captureAddon?.stopReplayBuffer()
@@ -1875,6 +1916,11 @@ function updateTrayMenu() {
           console.warn('Could not start the replay buffer', error)
           setRecordingState(readRecordingState(), `Could not start the replay buffer: ${saveError(error)}`)
         }
+      }
+      if (isRecording !== wasRecording) {
+        manualRecordingOverride = isRecording
+        reconcileRecordingGate()
+        updateTrayMenu()
       }
     }},
     { label: 'Save Replay Clip', enabled: isRecording, click: () => { void saveClipNow() } },
@@ -1966,6 +2012,7 @@ function setupIPC() {
     try {
       const started = captureAddon?.startReplayBuffer() ?? false
       setRecordingState(started)
+      if (started) { manualRecordingOverride = true; reconcileRecordingGate(); updateTrayMenu() }
       return started
     } catch (error) {
       console.error('Failed to start replay buffer', error)
@@ -1978,6 +2025,9 @@ function setupIPC() {
     try {
       captureAddon?.stopReplayBuffer()
       setRecordingState(false)
+      manualRecordingOverride = false
+      reconcileRecordingGate()
+      updateTrayMenu()
     } catch (error) {
       console.warn('Could not stop the replay buffer', error)
       setRecordingState(readRecordingState())
@@ -2416,6 +2466,11 @@ function setupIPC() {
     if (changed.voiceRawFloor !== undefined || changed.voiceCooldownMs !== undefined) applyVoiceThreshold()
     if (changed.voiceEnabled !== undefined) applyVoiceEnabled()
     if (changed.gameReports !== undefined && !settings.gameReports) stopUnknownGameQuestions()
+    if (changed.alwaysRecord !== undefined) {
+      manualRecordingOverride = null
+      reconcileRecordingGate(!settings.alwaysRecord)
+      updateTrayMenu()
+    }
     if (changed.displayId !== undefined) {
       try { captureAddon?.setDisplay?.(changed.displayId); sessionDisplayId = null; captureDisplayName = settings.displayName }
       catch (error) {
@@ -2646,6 +2701,7 @@ function setupIPC() {
 
   // ── Recording toggle ──
   ipcMain.on('toggle-recording', () => {
+    const wasRecording = isRecording
     if (isRecording) {
       try {
         captureAddon?.stopReplayBuffer()
@@ -2662,6 +2718,11 @@ function setupIPC() {
         console.warn('Could not start the replay buffer', error)
         setRecordingState(readRecordingState(), `Could not start the replay buffer: ${saveError(error)}`)
       }
+    }
+    if (isRecording !== wasRecording) {
+      manualRecordingOverride = isRecording
+      reconcileRecordingGate()
+      updateTrayMenu()
     }
   })
 
@@ -3061,7 +3122,7 @@ app.on('ready', () => {
       console.warn('Could not initialise the capture engine:', error)
       captureStatusError = error instanceof Error ? error.message : String(error)
     }
-    // Auto-start replay buffer
+    // Configure capture before the first game detection poll.
     applyCaptureSettings(null)
     applyAudioLanes()
     applyMicDevice()
@@ -3069,7 +3130,7 @@ app.on('ready', () => {
     // Voice owns the Windows default input stream and is deliberately not tied
     // to replay-buffer state. Once enabled it listens for the lifetime of Flash.
     initializeVoiceActivation()
-    try {
+    if (settings.alwaysRecord) try {
       setRecordingState(captureAddon?.startReplayBuffer() ?? false)
       if (isRecording) console.log('Replay buffer started automatically')
       else {

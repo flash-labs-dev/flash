@@ -67,10 +67,13 @@ assert.deepEqual(defaults, defaultsCopy)
 
 const settings = {
   quality: '1080p 60fps', bufferLength: 30, shortClipSeconds: 15,
+  alwaysRecord: false,
   autoDeleteDays: 0, theme: 'blood', overlayPosition: 'top-left', recap: true, recapPosition: 'top-right',
   hotkey: 'F8', hotkeyShort: 'Shift+F8', screenshotHotkey: 'F9', markHotkey: '', perGame: {}, audioTracks: DEFAULT_AUDIO_TRACKS,
 }
 assert.deepEqual(sanitise(settings, {}), {})
+assert.deepEqual(sanitise(settings, { alwaysRecord: true }), { alwaysRecord: true })
+assert.deepEqual(sanitise(settings, { alwaysRecord: 'true' }), {})
 assert.deepEqual(sanitise(settings, { markHotkey: 'Ctrl+F10' }), { markHotkey: 'Ctrl+F10' })
 assert.deepEqual(sanitise({ ...settings, markHotkey: 'Ctrl+F10' }, { markHotkey: '' }), { markHotkey: '' })
 assert.deepEqual(sanitise(settings, { hotkey: '', hotkeyShort: '', screenshotHotkey: '' }),

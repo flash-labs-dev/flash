@@ -21,7 +21,8 @@ const context = {
   learnedGames: () => ({}), ignoredExecutables: new Set<string>(),
   snapshot: () => ({ processes, foregroundPid: processes[0]?.pid ?? 0 }),
   // A candidate that satisfies the old title/path/memory guess.
-  detectUnknownGame: () => ({ name: 'ChatApp', pid: 10, exe: 'ChatApp.exe', unknown: true }),
+  recordingCandidate: () => false,
+  knownOrAnswered: () => false, installFolder: () => null,
 } as Record<string, any>
 runInNewContext(ts.transpileModule(selected.map(node => node.getText(tree)).join('\n') +
   '\nglobalThis.detector = { detectKnownGame, detectCurrentGame }', {
