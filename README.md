@@ -20,9 +20,18 @@ Flash is a lightweight game clipper. It records in the background, and when some
 
 This is an early beta. Expect rough edges, and please tell me about them (see Feedback below).
 
+## What you get
+
+- **Instant replay:** press **F8** to save the last moments, **Shift+F8** for a short clip, **F9** for a screenshot. All can be changed in Settings.
+- **Records only while a game is open.** Turn on **Always record** if you want it all the time.
+- **Editor and library:** trim, adjust each audio track, search, star and tag your clips.
+- **Share links** that expire after 7 days.
+- **Voice commands** on Windows: say "flash clip that".
+- **End-of-match recap** card for supported games.
+
 ## Install on Windows
 
-1. Go to the [Releases page](../../releases) and download `Flash Setup ...exe` from the newest release.
+1. Go to the [Releases page](../../releases) and download `Flash-Setup-...exe` from the newest release.
 2. Run it. The installer is **not code-signed yet**, so Windows SmartScreen will show a blue "Windows protected your PC" box. That is expected for any unsigned app.
 3. Click **More info**, then click **Run anyway**.
 4. Flash installs for your user account only, so it does not ask for admin rights.
@@ -33,6 +42,8 @@ Some antivirus programs are also cautious about unsigned installers. The full so
 
 The Linux build is an AppImage on the Releases page. It builds and passes its automated checks, but it has had very little testing on real hardware. It records the screen through PipeWire and the XDG desktop portal, so use a Wayland session on a current distribution such as Ubuntu or Fedora. X11 sessions are not supported yet: Flash has no X11 capture of its own, so on X11 it can record only if your desktop's portal offers screen capture there, and that is untested. If it breaks, that is useful to know: please send feedback and include your distribution and desktop.
 
+A separate Linux build is also published as [Flash for Linux 0.2.0](../../releases/tag/linux-0.2.0).
+
 ```bash
 chmod +x Flash-*.AppImage
 ./Flash-*.AppImage
@@ -40,7 +51,7 @@ chmod +x Flash-*.AppImage
 
 ## Feedback
 
-The **Feedback** button in the title bar sends a message straight to me. It sends only your message, the Flash version and your operating system. Nothing else is collected. Bug reports and ideas are both welcome, and the more detail the better.
+Bug reports and ideas are welcome: [open an issue](../../issues) or use the **Feedback** button in the app. The button sends your message, the Flash version, your operating system and, only if you add one, a reply contact. Flash's log is included only if you tick **Attach Flash logs**, or if you turn on **Send logs after a crash** (off by default). Your user folder and account name are removed from logs first.
 
 ## Game detection
 

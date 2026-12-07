@@ -37,7 +37,7 @@ Lean and local. No account, no cloud upload, no feed, no ads, no telemetry. Hard
 
 ## Brand Commitments
 
-- Name "Flash", stickman-running logo, brand red #e8192c.
+- Name "Flash", white F bolt logo, brand red #e8192c.
 - A user-selectable theme picker stays; the existing palettes (Blood, Electric ultraviolet, Cobalt, Fuchsia, Deep indigo, Bone) may be retuned to fit a new look. The toast popup reads the same palette from `src/shared/themes.ts`.
 - Must not feel like an RGB "gamer" product (neon glow, angled HUD chrome) and must not feel like a generic SaaS dashboard.
 
