@@ -35,11 +35,22 @@ export const FEEDBACK_LOGS_MAX_LENGTH = 12_000
 
 // Strips the home folder and account name before a log leaves the machine.
 export function redactLog(text: string, home: string, user: string): string {
+  // Windows paths ignore case, and the same folder shows up with \, \\, / or
+  // URL-encoded separators.
+  const sep = String.raw`(?:\\+|/+|%5C|%2F)`
+  const literal = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const forms = (value: string) => [...new Set([value, encodeURI(value), encodeURIComponent(value)])]
   let out = text
-  for (const path of [home, home.replace(/\\/g, '/'), home.replace(/\\/g, '\\\\')]) {
-    if (path.length > 3) out = out.split(path).join('~')
+  if (home.length > 3) {
+    for (const form of [home.split(/[\\/]/).map(literal).join(sep), ...forms(home).map(literal)]) {
+      out = out.replace(new RegExp(form, 'gi'), '~')
+    }
   }
-  if (user.length > 2) out = out.split(user).join('<user>')
+  // Any profile folder, which also covers 8.3 short names like NAME~1.
+  out = out.replace(new RegExp(`(?:[a-z](?::|%3A)${sep}Users|/home)${sep}(?:(?!${sep})[^"'\\r\\n])+`, 'gi'), '~')
+  if (user.length > 2) {
+    for (const form of forms(user)) out = out.replace(new RegExp(literal(form), 'gi'), '<user>')
+  }
   return out
 }
 

@@ -4,6 +4,16 @@ import { strict as assert } from 'node:assert'
 import {
   buildFeedbackPayload, FEEDBACK_ENDPOINT, FEEDBACK_MAX_LENGTH, FEEDBACK_MIN_LENGTH, parseFeedbackContact, validateFeedback,
 } from './feedback.ts'
+import { redactLog } from './feedback.ts'
+
+for (const line of [
+  'C:\\Users\\Jo Doe\\Videos', 'c:\\users\\jo doe\\Videos', 'C:/Users/Jo Doe/Videos', 'C:\\\\Users\\\\Jo Doe\\\\x',
+  'file:///C:/Users/Jo%20Doe/x', 'flash-clip://local/C%3A%5CUsers%5CJo%20Doe%5Cx', 'C:\\Users\\JODOE~1\\AppData',
+  '/home/jo doe/clips', 'owner JO DOE',
+]) {
+  const out = redactLog(line, 'C:\\Users\\Jo Doe', 'Jo Doe')
+  if (/jo( |%20)?doe/i.test(out)) throw new Error(`name left in: ${line} -> ${out}`)
+}
 
 assert.equal(FEEDBACK_ENDPOINT, 'https://flashclipping.fyi/api/feedback')
 assert.equal(FEEDBACK_MIN_LENGTH, 3)
