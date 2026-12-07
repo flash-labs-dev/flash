@@ -64,17 +64,22 @@ function circle(image, cx, cy, radius, colour, weight = 2) {
   }
 }
 
-// The same running stickman as StickmanIcon in App.tsx, on its 24x24 grid so
-// the proportions match the app rather than being redrawn by eye.
-function stickman(image, originX, originY, scale, colour, weight) {
-  const X = x => originX + x * scale
-  const Y = y => originY + y * scale
-  circle(image, X(14), Y(3.5), 2 * scale, colour, weight)
-  const strokes = [
-    [14, 5.5, 12, 11], [12, 8, 8.5, 6.5], [12, 8, 16, 6],
-    [12, 11, 9, 16], [9, 16, 7, 14], [12, 11, 15, 15.5], [15, 15.5, 18, 17],
-  ]
-  for (const [x1, y1, x2, y2] of strokes) line(image, X(x1), Y(y1), X(x2), Y(y2), colour, weight)
+// The F bolt, same points as BoltIcon in the app, filled row by row.
+function bolt(image, originX, originY, height, colour) {
+  const scale = height / 570
+  const points = [[380, 250], [820, 250], [790, 350], [480, 350], [462, 430], [700, 430], [480, 820], [520, 560], [320, 560]]
+    .map(([x, y]) => [originX + (x - 320) * scale, originY + (y - 250) * scale])
+  for (let y = Math.floor(originY); y <= originY + height; y++) {
+    const crossings = []
+    points.forEach(([x1, y1], i) => {
+      const [x2, y2] = points[(i + 1) % points.length]
+      if ((y1 <= y + 0.5) !== (y2 <= y + 0.5)) crossings.push(x1 + ((y + 0.5 - y1) / (y2 - y1)) * (x2 - x1))
+    })
+    crossings.sort((m, n) => m - n)
+    for (let i = 0; i + 1 < crossings.length; i += 2) {
+      for (let x = Math.round(crossings[i]); x < Math.round(crossings[i + 1]); x++) put(image, x, y, colour)
+    }
+  }
 }
 
 // A 5x7 block alphabet. Only the letters "FLASH" are needed, and pulling in a
@@ -134,14 +139,14 @@ function writeBmp(path, image) {
 
 // Header: 150x57, shown on every interior wizard page.
 const header = canvas(150, 57, BG)
-stickman(header, 96, 8, 1.7, ACCENT, 2)
+bolt(header, 102, 9, 40, ACCENT)
 word(header, 'FLASH', 12, 24, 2, FG)
 writeBmp(join(here, 'header.bmp'), header)
 
 // Sidebar: 164x314, welcome and finish pages.
 function sidebar(accent) {
   const image = canvas(164, 314, BG)
-  stickman(image, 52, 60, 2.6, accent, 3)
+  bolt(image, 47, 56, 80, accent)
   word(image, 'FLASH', 34, 150, 3, FG)
   for (let x = 34; x < 130; x++) put(image, x, 176, MUTED)
   return image

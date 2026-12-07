@@ -9,36 +9,30 @@ const { writeFileSync, mkdirSync } = require('fs')
 const { join } = require('path')
 
 const THEMES = {
-  blood:       { bg: '#0C0607', glow: '#2A1017', accent: '#C1121F' },
-  ultraviolet: { bg: '#09060F', glow: '#241539', accent: '#B45CFF' },
-  cobalt:      { bg: '#070910', glow: '#101F3D', accent: '#4D7CFE' },
-  fuchsia:     { bg: '#0D0710', glow: '#330F26', accent: '#FF4FA3' },
-  indigo:      { bg: '#080814', glow: '#191740', accent: '#7C74FF' },
-  bone:        { bg: '#0A0A0C', glow: '#232327', accent: '#EDE9F5' },
+  blood:       { top: '#9A0000', bg: '#0C0607', glow: '#260000', accent: '#C1121F' },
+  ultraviolet: { top: '#4B1D82', bg: '#09060F', glow: '#241539', accent: '#B45CFF' },
+  cobalt:      { top: '#1C3C99', bg: '#070910', glow: '#101F3D', accent: '#4D7CFE' },
+  fuchsia:     { top: '#8A1650', bg: '#0D0710', glow: '#330F26', accent: '#FF4FA3' },
+  indigo:      { top: '#2F2A8C', bg: '#080814', glow: '#191740', accent: '#7C74FF' },
+  bone:        { top: '#55545C', bg: '#0A0A0C', glow: '#232327', accent: '#EDE9F5' },
 }
 
 const SIZE = 512
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 
-const page = ({ bg, glow, accent }) => `<html><head><style>
+// The F bolt, same shape as the Linux app and Discord. White on the theme colour.
+const page = ({ top, glow, bg }) => `<html><head><style>
   html,body{margin:0;padding:0;width:${SIZE}px;height:${SIZE}px;overflow:hidden;background:transparent}
-  .plate{width:${SIZE}px;height:${SIZE}px;display:flex;align-items:center;justify-content:center;
-    background:radial-gradient(circle at 32% 26%, ${glow} 0%, ${bg} 72%);border-radius:96px}
-  svg{filter:drop-shadow(0 0 26px ${accent}8c)}
-</style></head><body><div class="plate">
-  <svg width="300" height="300" viewBox="0 0 24 24" fill="none" stroke="${accent}"
-       stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="14" cy="3.5" r="2"/>
-    <line x1="14" y1="5.5" x2="12" y2="11"/>
-    <line x1="12" y1="8" x2="8.5" y2="6.5"/>
-    <line x1="12" y1="8" x2="16" y2="6"/>
-    <line x1="12" y1="11" x2="9" y2="16"/>
-    <line x1="9" y1="16" x2="7" y2="14"/>
-    <line x1="12" y1="11" x2="15" y2="15.5"/>
-    <line x1="15" y1="15.5" x2="18" y2="17"/>
-  </svg>
-</div></body></html>`
-
+  svg{display:block}
+</style></head><body>
+<svg width="${SIZE}" height="${SIZE}" viewBox="0 0 1024 1024">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="${top}"/><stop offset=".5" stop-color="${glow}"/><stop offset="1" stop-color="${bg}"/>
+  </linearGradient></defs>
+  <rect width="1024" height="1024" rx="230" fill="url(#bg)"/>
+  <polygon transform="translate(-48,-23)" points="380,250 820,250 790,350 480,350 462,430 700,430 480,820 520,560 320,560"
+    fill="#fff" stroke="#fff" stroke-width="26" stroke-linejoin="round"/>
+</svg></body></html>`
 // ICO is a 6-byte header, one 16-byte directory entry per image, then the image
 // payloads. Vista+ accepts PNG payloads directly, so no BMP encoding needed.
 function buildIco(pngs) {
