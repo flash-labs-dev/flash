@@ -53,6 +53,7 @@ import { selectCaptureDisplay } from '../shared/displaySelection'
 import { gameQuestionHtml } from '../shared/windowTemplates'
 import { buildGameReport, cleanProductName, CandidateTracker, GAME_REPORT_ENDPOINT, inspectInstallFolder, looksLikeUnknownGame, voteInput, type CandidateProcess, type InstallFolder } from '../shared/gameReport'
 import { execFile } from 'child_process'
+import { endLog, readLogs, startLog } from './logs'
 
 // A monitor only observes: the default crash behaviour is unchanged.
 process.on('uncaughtExceptionMonitor', (error, origin) =>
@@ -124,6 +125,10 @@ const DEFAULTS = {
   // programs it does not recognise, and a Yes sends the file name and product
   // name to the home server. See shared/gameReport.ts for exactly what is sent.
   gameReports: false,
+  // Off until the user says yes: after a run that did not quit cleanly, send
+  // Flash's own log. Asked once.
+  sendLogs: false,
+  logsPromptAnswered: false,
   perGame: {} as PerGameSettings,
 }
 
@@ -1451,6 +1456,7 @@ function startGameDetection() {
       if (currentGame && !game) closedGame = currentGame
       currentGame = game?.name ?? null
       currentGamePid = game?.pid ?? 0
+      console.log('Game:', currentGame ?? 'none')
       manualRecordingOverride = null
       if (game) {
         applyCaptureSettings(game.name)
@@ -2578,30 +2584,8 @@ function setupIPC() {
     }
     return activeClipsFolder()
   })
-  ipcMain.handle('send-feedback', async (_event, message: unknown, replyContact: unknown) => {
-    const payload = buildFeedbackPayload(message, replyContact, {
-      version: app.getVersion(),
-      os: `${process.platform} ${release()}`,
-    })
-    if (payload === null) return { ok: false, error: 'failed' as const }
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 10_000)
-    try {
-      const response = await net.fetch(FEEDBACK_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      })
-      if (response.status === 204) return { ok: true }
-      if (response.status === 429) return { ok: false, error: 'rate-limited' as const }
-      return { ok: false, error: 'failed' as const }
-    } catch {
-      return { ok: false, error: 'failed' as const }
-    } finally {
-      clearTimeout(timer)
-    }
-  })
+  ipcMain.handle('send-feedback', (_event, message: unknown, replyContact: unknown, attachLogs: unknown) =>
+    postFeedback(message, replyContact, attachLogs === true))
 
   // Uploads the clip to the home server and puts the resulting link on the
   // clipboard. The server reports when each link expires.
@@ -3099,10 +3083,61 @@ function registerClipProtocol() {
   })
 }
 
+async function postFeedback(message: unknown, replyContact: unknown, attachLogs: boolean) {
+  const payload = buildFeedbackPayload(message, replyContact, {
+    version: app.getVersion(),
+    os: `${process.platform} ${release()}`,
+  })
+  if (payload === null) return { ok: false, error: 'failed' as const }
+  const post = async (body: object) => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 10_000)
+    try {
+      return (await net.fetch(FEEDBACK_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      })).status
+    } catch {
+      return 0
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  let status = await post(attachLogs ? { ...payload, logs: readLogs() } : payload)
+  // A server that does not take logs yet rejects the size; the message still counts.
+  if (status === 413 && attachLogs) status = await post(payload)
+  if (status === 204) return { ok: true }
+  if (status === 429) return { ok: false, error: 'rate-limited' as const }
+  return { ok: false, error: 'failed' as const }
+}
+
+// Asked once, the first time someone opens Flash themselves (not at login).
+async function askAboutLogs() {
+  if (settings.logsPromptAnswered || startedByWindows || !mainWindow) return
+  const { response } = await dialog.showMessageBox(mainWindow, {
+    type: 'question',
+    buttons: ['Send logs', 'No thanks'],
+    defaultId: 1,
+    cancelId: 1,
+    message: 'Send logs when Flash crashes?',
+    detail: 'If Flash freezes or crashes, it sends its own log on the next start: errors, game names, Flash version and OS. Your user folder and account name are removed. No clips or audio. You can change this in Settings.',
+  })
+  settings.sendLogs = response === 0
+  settings.logsPromptAnswered = true
+  saveSettings()
+  mainWindow?.webContents.reload()
+}
+
 app.on('ready', () => {
   if (!primaryInstance) return
   registerClipProtocol()
   loadSettings()
+  const uncleanExit = startLog(app.getPath('userData'), `Flash ${app.getVersion()} started on ${process.platform} ${release()}`)
+  if (uncleanExit && settings.sendLogs) {
+    void postFeedback('Automatic report: Flash did not quit cleanly last time.', undefined, true)
+  }
   const clipsFolderError = ensureClipsFolder()
 
   applyInstallerAutostartRequest()
@@ -3186,6 +3221,7 @@ app.on('ready', () => {
   startCaptureWatchdog()
   startAutoUpdate((update) => mainWindow?.webContents.send('update-state', update))
   commandsReady = true
+  void askAboutLogs()
   const initialCommand = captureCommand(process.argv)
   if (initialCommand) pendingCommands.push(initialCommand)
   for (const command of pendingCommands.splice(0)) dispatchCaptureCommand(command)
@@ -3233,5 +3269,6 @@ app.on('will-quit', () => {
   if (pruneTimer) { clearInterval(pruneTimer); pruneTimer = null }
   try { captureAddon?.setVoiceEnabled?.(false) } catch { /* ignore */ }
   try { captureAddon?.stopReplayBuffer() } catch { /* ignore */ }
+  if (primaryInstance) endLog()
 })
 app.on('activate', () => { if (!mainWindow || mainWindow.isDestroyed()) createWindow() })

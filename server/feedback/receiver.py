@@ -4,7 +4,8 @@
 POST /flash-feedback  JSON {"message": str, "version": str, "os": str}
   Optional replyContact: {"channel": "email" | "discord" | "telegram", "handle": str}.
   Each accepted message is written as one markdown file in INBOX_DIR.
-  Guards: 4 KB body cap, 2000 char message cap, per-IP and global rate limits.
+  Optional logs: str, last 12000 chars kept, written as an indented block.
+  Guards: 96 KB body cap, 2000 char message cap, per-IP and global rate limits.
 
 POST /flash-clips     raw MP4 body
   Stores the clip under a random id and answers 201 with
@@ -43,8 +44,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 INBOX_DIR = os.environ.get("INBOX_DIR", "/data/inbox")
 CLIPS_DIR = os.environ.get("CLIPS_DIR", "/data/clips")
 PORT = int(os.environ.get("PORT", "8796"))
-MAX_BODY = 4096
+MAX_BODY = 96 * 1024
 MAX_MESSAGE = 2000
+MAX_LOGS = 12000
 MAX_CONTACT_HANDLE = 254
 PER_IP_PER_HOUR = 5
 GLOBAL_PER_HOUR = 100
@@ -420,6 +422,10 @@ class Handler(BaseHTTPRequestHandler):
         os.makedirs(INBOX_DIR, exist_ok=True)
         body = "---\nreceived: %s\nversion: %s\nos: %s\n%s---\n\n%s\n" % (
             now.isoformat(timespec="seconds"), version, osname, contact_metadata, message)
+        logs = clean(data.get("logs"), 10 ** 6, multiline=True)[-MAX_LOGS:]
+        if logs:
+            # Indented so nothing in a log can read as markdown or instructions.
+            body += "\n## Logs\n\n" + "".join("    %s\n" % line for line in logs.splitlines())
         tmp = os.path.join(INBOX_DIR, "." + name)
         with open(tmp, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
             f.write(body)

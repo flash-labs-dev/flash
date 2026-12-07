@@ -242,7 +242,7 @@ export default function App() {
     voiceEnabled: false, voicePhrase: '', voiceRawFloor: 0.5, voiceCooldownMs: 3000,
     quality: '1080p 60fps', bufferLength: 30,
     audioCapture: true, audioTracks: DEFAULT_AUDIO_TRACKS, audioLanes: DEFAULT_AUDIO_LANES, micDeviceId: '', autoSave: true, notifications: true, autoDeleteDays: 0,
-    perGame: {}, gameReports: false,
+    perGame: {}, gameReports: false, sendLogs: false,
   })
   const settingsRef = useRef(settings)
   const settingsSave = useRef<Promise<void>>(Promise.resolve())
@@ -486,6 +486,8 @@ export default function App() {
         if (partial.voiceEnabled !== undefined || partial.voicePhrase !== undefined
           || partial.voiceRawFloor !== undefined || partial.voiceCooldownMs !== undefined) {
           setVoiceStatus(await window.flash!.getVoiceStatus())
+          // The speech engine now applies changes in the background.
+          setTimeout(() => { void window.flash!.getVoiceStatus().then(setVoiceStatus) }, 2000)
         }
       } catch (error) {
         console.error('Could not save settings', error)

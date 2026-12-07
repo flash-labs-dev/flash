@@ -9,6 +9,8 @@ export function FeedbackDialog({ onClose, onSent }: { onClose: () => void; onSen
   const [channel, setChannel] = useState<FeedbackContactChannel | ''>('')
   const [handle, setHandle] = useState('')
   const [sending, setSending] = useState(false)
+  const [attachLogs, setAttachLogs] = useState(false)
+  useEffect(() => { void window.flash.getSettings().then(s => setAttachLogs(s.sendLogs)) }, [])
   const [error, setError] = useState<string | null>(null)
   const contactHelpId = useId()
 
@@ -36,7 +38,7 @@ export function FeedbackDialog({ onClose, onSent }: { onClose: () => void; onSen
     setSending(true)
     setError(null)
     let result: { ok: boolean; error?: 'rate-limited' | 'failed' }
-    try { result = await window.flash.sendFeedback(text, replyContact) }
+    try { result = await window.flash.sendFeedback(text, replyContact, attachLogs) }
     catch { result = { ok: false, error: 'failed' } }
     setSending(false)
     if (result.ok) {
@@ -66,6 +68,10 @@ export function FeedbackDialog({ onClose, onSent }: { onClose: () => void; onSen
         <p style={{ fontSize: 12, color: 'var(--muted-2)', lineHeight: 1.5, marginTop: 4 }}>
           Sends your message, Flash version, OS, and any reply contact you provide.
         </p>
+        <label className="flex items-center gap-2" style={{ marginTop: 12, fontSize: 12, lineHeight: 1.5 }}>
+          <input type="checkbox" checked={attachLogs} disabled={sending} onChange={event => setAttachLogs(event.target.checked)} />
+          Attach Flash logs (errors and game names; your user folder and account name are removed)
+        </label>
         <label style={{ display: 'block', marginTop: 16 }}>
           Reply contact (optional)
           <select value={channel} disabled={sending} aria-describedby={contactHelpId} className="field w-full"

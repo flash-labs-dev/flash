@@ -31,6 +31,29 @@ export function parseFeedbackContact(value: unknown): FeedbackReplyContact | und
   return { channel, handle: trimmed }
 }
 
+export const FEEDBACK_LOGS_MAX_LENGTH = 12_000
+
+// Strips the home folder and account name before a log leaves the machine.
+export function redactLog(text: string, home: string, user: string): string {
+  // Windows paths ignore case, and the same folder shows up with \, \\, / or
+  // URL-encoded separators.
+  const sep = String.raw`(?:\\+|/+|%5C|%2F)`
+  const literal = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const forms = (value: string) => [...new Set([value, encodeURI(value), encodeURIComponent(value)])]
+  let out = text
+  if (home.length > 3) {
+    for (const form of [home.split(/[\\/]/).map(literal).join(sep), ...forms(home).map(literal)]) {
+      out = out.replace(new RegExp(form, 'gi'), '~')
+    }
+  }
+  // Any profile folder, which also covers 8.3 short names like NAME~1.
+  out = out.replace(new RegExp(`(?:[a-z](?::|%3A)${sep}Users|/home)${sep}(?:(?!${sep})[^"'\\r\\n])+`, 'gi'), '~')
+  if (user.length > 2) {
+    for (const form of forms(user)) out = out.replace(new RegExp(literal(form), 'gi'), '<user>')
+  }
+  return out
+}
+
 export function buildFeedbackPayload(message: unknown, contact: unknown, metadata: { version: string; os: string }) {
   if (typeof message !== 'string' || validateFeedback(message) !== null) return null
   const replyContact = parseFeedbackContact(contact)

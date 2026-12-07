@@ -347,7 +347,7 @@ export default {
     const url = new URL(request.url)
     const method = request.method.toUpperCase()
     if (url.pathname === '/api/feedback') {
-      return relayToHome(request, method, env, env.FEEDBACK_UPSTREAM, 4096, '')
+      return relayToHome(request, method, env, env.FEEDBACK_UPSTREAM, 96 * 1024, '')
     }
     // Opt-in "Is this a game?" answers: a program's file name, its product name
     // and a vote token. Same relay and key as feedback, its own limit bucket.

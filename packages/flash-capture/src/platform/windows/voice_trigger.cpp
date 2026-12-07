@@ -45,13 +45,15 @@ struct VoiceTrigger::Impl {
     }
 
     void SetEnabled(bool enabled) noexcept {
-        Run([this, enabled] { SetEnabledOnWorker(enabled); });
+        Post([this, enabled] { SetEnabledOnWorker(enabled); });
     }
 
+    // True means queued. Windows speech calls can stall for seconds, and the
+    // caller is the app's main thread, so nothing here waits for them. A compile
+    // failure shows up in GetStatus().
     bool SetPhrases(const std::vector<std::string>& phrases) noexcept {
-        return RunWithResult<bool>(false, [this, phrases] {
-            return CompilePhrasesOnWorker(phrases);
-        });
+        if (!GetStatus().available) return false;
+        return Post([this, phrases] { CompilePhrasesOnWorker(phrases); });
     }
 
     void SetThreshold(double rawFloor, uint32_t cooldownMs) noexcept {
@@ -76,37 +78,18 @@ struct VoiceTrigger::Impl {
 private:
     using Task = std::function<void()>;
 
-    void Run(Task task) noexcept {
-        auto completed = std::make_shared<std::promise<void>>();
-        auto result = completed->get_future();
-        {
+    bool Post(Task task) noexcept {
+        try {
             std::lock_guard lock(queueMutex_);
-            if (stopping_ || !worker_.joinable()) return;
-            tasks_.push_back([task = std::move(task), completed] {
+            if (stopping_ || !worker_.joinable()) return false;
+            tasks_.push_back([task = std::move(task)] {
                 try { task(); } catch (...) {}
-                try { completed->set_value(); } catch (...) {}
             });
+        } catch (...) {
+            return false;
         }
         queueChanged_.notify_one();
-        try { result.get(); } catch (...) {}
-    }
-
-    template <typename T, typename Function>
-    T RunWithResult(T fallback, Function function) noexcept {
-        auto completed = std::make_shared<std::promise<T>>();
-        auto result = completed->get_future();
-        {
-            std::lock_guard lock(queueMutex_);
-            if (stopping_ || !worker_.joinable()) return fallback;
-            tasks_.push_back([function = std::move(function), completed, fallback] {
-                try { completed->set_value(function()); }
-                catch (...) {
-                    try { completed->set_value(fallback); } catch (...) {}
-                }
-            });
-        }
-        queueChanged_.notify_one();
-        try { return result.get(); } catch (...) { return fallback; }
+        return true;
     }
 
     void WorkerMain(std::promise<void> initialized) noexcept {
@@ -244,7 +227,18 @@ private:
         }
     }
 
+    // Right after a session stops, Windows can still refuse a new grammar for a
+    // moment. Retried here, on the worker, where waiting blocks nobody.
     bool CompilePhrasesOnWorker(const std::vector<std::string>& phrases) {
+        for (int attempt = 0; attempt < 10; ++attempt) {
+            if (CompileOnce(phrases)) return true;
+            if (stopping_ || !recognizer_) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
+        return false;
+    }
+
+    bool CompileOnce(const std::vector<std::string>& phrases) {
         using namespace winrt::Windows::Media::SpeechRecognition;
         if (!recognizer_) return false;
         if (phrases.empty() || std::any_of(phrases.begin(), phrases.end(),
@@ -330,9 +324,21 @@ private:
             std::lock_guard lock(queueMutex_);
             restartPending_ = false;
         }
-        if (!session_ || !sessionRunning_) return;
+        if (!session_ || !recognizer_) return;
+        // The flag alone can lie: a Completed event from an earlier session can
+        // arrive late and clear it while the next one runs. Compiling then fails
+        // (0x80131509) when changes are queued back to back.
+        using winrt::Windows::Media::SpeechRecognition::SpeechRecognizerState;
+        const auto idle = [this] {
+            try { return recognizer_.State() == SpeechRecognizerState::Idle; }
+            catch (...) { return true; }
+        };
+        if (!sessionRunning_ && idle()) return;
         suppressRestart_ = suppressRestart;
         try { session_.StopAsync().get(); } catch (...) {}
+        for (int i = 0; i < 200 && !idle(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
         sessionRunning_ = false;
         suppressRestart_ = false;
     }
