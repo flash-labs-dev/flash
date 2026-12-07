@@ -1,8 +1,8 @@
 const SHARE_ORIGIN = 'https://share.flashclipping.fyi'
 const SITE_ORIGIN = 'https://flashclipping.fyi'
 const RELEASES_URL = 'https://api.github.com/repos/flash-labs-dev/flash/releases?per_page=5'
-const WINDOWS_FALLBACK = 'https://github.com/flash-labs-dev/flash/releases/download/v0.1.0-beta.7/Flash-Setup-0.1.0-beta.7.exe'
-const LINUX_FALLBACK = 'https://github.com/flash-labs-dev/flash/releases/download/v0.1.0-beta.7/Flash-0.1.0-beta.7.AppImage'
+const WINDOWS_FALLBACK = 'https://github.com/flash-labs-dev/flash/releases/download/v0.1.0-beta.8/Flash-Setup-0.1.0-beta.8.exe'
+const LINUX_FALLBACK = 'https://github.com/flash-labs-dev/flash/releases/download/v0.1.0-beta.8/Flash-0.1.0-beta.8.AppImage'
 const CLIP_ID = /^[A-Za-z0-9_-]{12}$/
 const DAY_MS = 24 * 60 * 60 * 1000
 
