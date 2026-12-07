@@ -41,6 +41,7 @@ export interface Settings {
   maxStorageGB?: number
   perGame: Record<string, { quality?: string; bufferLength?: number }>
   gameReports: boolean
+  sendLogs: boolean
 }
 
 export interface Display {
@@ -365,8 +366,15 @@ export function SettingsView({ previewClip, settings, onChange, storage, encoder
   // The ceiling for a useful frame rate is the refresh rate of the display
   // actually being captured, not the fastest one attached.
   const activeRefreshHz = displays.find(d => d.id === settings.displayId)?.refreshHz ?? 0
-  const customPhraseSyllables = countSyllables(settings.voicePhrase)
-  const customPhraseTooShort = settings.voicePhrase.trim().length > 0 && customPhraseSyllables < 3
+  // Typed into a draft and applied on leaving the box: applying each letter
+  // rebuilt the speech grammar per keystroke and froze Flash.
+  const [phraseDraft, setPhraseDraft] = useState(settings.voicePhrase)
+  useEffect(() => setPhraseDraft(settings.voicePhrase), [settings.voicePhrase])
+  const customPhraseSyllables = countSyllables(phraseDraft)
+  const customPhraseTooShort = phraseDraft.trim().length > 0 && customPhraseSyllables < 3
+  const commitPhrase = () => {
+    if (!customPhraseTooShort && phraseDraft !== settings.voicePhrase) onChange({ voicePhrase: phraseDraft })
+  }
 
   const still = useClipStill(previewClip)
   const scroller = useRef<HTMLDivElement>(null)
@@ -605,8 +613,10 @@ export function SettingsView({ previewClip, settings, onChange, storage, encoder
                     type="text"
                     aria-label="Custom full-clip voice phrase"
                     placeholder="e.g. save that play"
-                    value={settings.voicePhrase}
-                    onChange={event => onChange({ voicePhrase: event.target.value })}
+                    value={phraseDraft}
+                    onChange={event => setPhraseDraft(event.target.value)}
+                    onBlur={commitPhrase}
+                    onKeyDown={event => { if (event.key === 'Enter') commitPhrase() }}
                     className="field"
                     style={{ width: 230 }}
                   />
@@ -626,6 +636,10 @@ export function SettingsView({ previewClip, settings, onChange, storage, encoder
                 <Toggle label="Help improve game detection" on={settings.gameReports} onChange={() => onChange({ gameReports: !settings.gameReports })} />
               </Row>
             )}
+            <Row label="Send logs after a crash"
+              hint="If Flash freezes or crashes, it sends its own log on the next start: errors, game names, Flash version and OS. Your user folder and account name are removed.">
+              <Toggle label="Send logs after a crash" on={settings.sendLogs} onChange={() => onChange({ sendLogs: !settings.sendLogs })} />
+            </Row>
             {Object.keys(learnedGames).length === 0 ? (
               <p style={{ fontSize: 13, color: 'var(--muted-3)', paddingTop: 14 }}>
                 Nothing taught yet. Flash recognises {50} games on its own.

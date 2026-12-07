@@ -67,6 +67,7 @@ export interface Settings {
   autoDeleteDays: number
   perGame: Record<string, { quality?: string; bufferLength?: number }>
   gameReports: boolean
+  sendLogs: boolean
 }
 
 contextBridge.exposeInMainWorld('flash', {
@@ -158,7 +159,7 @@ contextBridge.exposeInMainWorld('flash', {
   setSettings: (partial: Partial<Settings>) => ipcRenderer.invoke('set-settings', partial),
   getVoiceStatus: () => ipcRenderer.invoke('voice-status'),
   pickClipsFolder: () => ipcRenderer.invoke('pick-clips-folder'),
-  sendFeedback: (message: string, replyContact?: FeedbackReplyContact) => ipcRenderer.invoke('send-feedback', message, replyContact),
+  sendFeedback: (message: string, replyContact?: FeedbackReplyContact, attachLogs?: boolean) => ipcRenderer.invoke('send-feedback', message, replyContact, attachLogs),
 
   // Navigation
   onNavigate: (callback: (page: string) => void) => {
@@ -268,7 +269,7 @@ export type FlashAPI = {
   setSettings: (partial: Partial<Settings>) => Promise<Settings>
   getVoiceStatus: () => Promise<{ available: boolean; language: string; error: string }>
   pickClipsFolder: () => Promise<string | null>
-  sendFeedback: (message: string, replyContact?: FeedbackReplyContact) => Promise<{ ok: boolean; error?: 'rate-limited' | 'failed' }>
+  sendFeedback: (message: string, replyContact?: FeedbackReplyContact, attachLogs?: boolean) => Promise<{ ok: boolean; error?: 'rate-limited' | 'failed' }>
   onNavigate: (callback: (page: string) => void) => () => void
   onShowGameClips: (callback: (game: string) => void) => () => void
   onPlayClipSound: (callback: (soundPath: string) => void) => () => void

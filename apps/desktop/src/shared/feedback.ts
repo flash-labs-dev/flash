@@ -31,6 +31,18 @@ export function parseFeedbackContact(value: unknown): FeedbackReplyContact | und
   return { channel, handle: trimmed }
 }
 
+export const FEEDBACK_LOGS_MAX_LENGTH = 12_000
+
+// Strips the home folder and account name before a log leaves the machine.
+export function redactLog(text: string, home: string, user: string): string {
+  let out = text
+  for (const path of [home, home.replace(/\\/g, '/'), home.replace(/\\/g, '\\\\')]) {
+    if (path.length > 3) out = out.split(path).join('~')
+  }
+  if (user.length > 2) out = out.split(user).join('<user>')
+  return out
+}
+
 export function buildFeedbackPayload(message: unknown, contact: unknown, metadata: { version: string; os: string }) {
   if (typeof message !== 'string' || validateFeedback(message) !== null) return null
   const replyContact = parseFeedbackContact(contact)
