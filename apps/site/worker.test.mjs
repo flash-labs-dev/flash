@@ -81,7 +81,7 @@ test('feedback limiter rejects before calling upstream', async () => {
 test('feedback rejects oversized bodies before calling upstream', async () => {
   await withFetch(new Error('unexpected upstream call'), async (calls) => {
     const env = { FEEDBACK_UPSTREAM: UPSTREAM_URL }
-    await assertFeedbackResponse(await worker.fetch(feedbackRequest('x'.repeat(4097)), env), 413)
+    await assertFeedbackResponse(await worker.fetch(feedbackRequest('x'.repeat(96 * 1024 + 1)), env), 413)
     await assertFeedbackResponse(await worker.fetch(feedbackRequest(''), env), 413)
     assert.equal(calls.length, 0)
   })
