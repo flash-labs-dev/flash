@@ -43,6 +43,8 @@ if(WIN32)
     src/core/ring_buffer.cpp
     src/platform/windows/clip_writer.cpp
     src/platform/windows/clip_exporter.cpp
+    src/platform/windows/tiktok_processor.cpp
+    src/platform/windows/mp4_faststart.cpp
     src/platform/windows/clip_trimmer.cpp
     src/platform/windows/smart_render.cpp
     src/platform/windows/audio_decode.cpp
@@ -176,6 +178,7 @@ flash_add_test(flash_pipewire_audio_route_test test/pipewire_audio_route_test.cp
 flash_add_test(flash_lane_mixer_test test/lane_mixer_test.cpp)
 flash_add_test(flash_clip_trimmer_test test/clip_trimmer_test.cpp)
 flash_add_test(flash_export_budget_test test/export_budget_test.cpp)
+flash_add_test(flash_frame_window_test test/frame_window_test.cpp)
 flash_add_test(flash_color_space_test test/color_space_test.cpp)
 flash_add_test(flash_audio_decode_test test/audio_decode_test.cpp)
 flash_add_test(flash_mp4_track_table_test test/mp4_track_table_test.cpp)

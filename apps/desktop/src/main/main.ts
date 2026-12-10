@@ -21,6 +21,7 @@ import { byteRange } from '../shared/byteRange'
 import { createClipDeletion, type DeleteResult } from '../shared/clipDeletion'
 import { getTheme } from '../shared/themes'
 import { exportSuffix, type ExportCodecChoice } from '../shared/exportLimits'
+import { tiktokReadyPath } from '../shared/tiktokReady'
 import { resolveGameSettings, type PerGameSettings } from '../shared/perGame'
 import { resolveClipFilename, validateClipName } from '../shared/rename'
 import { clipCreatedAt, clipTimestamp, firstFreeName, gameFolderName, isFlashClip, isFlashClipName, sidecarPath } from '../shared/clipPath'
@@ -379,6 +380,8 @@ type CaptureAddon = {
     // 'auto' takes the best codec the GPU can encode; the result says which.
     codec?: ExportCodecChoice
     maxFps?: number
+    tiktokReady?: boolean
+    onProgress?: (fraction: number) => void
   }): Promise<{ path: string; duration: number; width: number; height: number; bytes: number; bitrateKbps: number; codec: string }>
   decodeClipAudio?(input: string):
     Promise<{ sampleRate: number; tracks: { id: string; samples: Float32Array }[] }>
@@ -2400,6 +2403,33 @@ function setupIPC() {
       return result
     } catch (error) {
       return { error: saveError(error, 'Export failed') || 'Export failed' }
+    } finally { reservation?.release(); releaseClipInUse(filePath) }
+  })
+
+  ipcMain.handle('tiktok-ready', async (_event, filePath: string) => {
+    if (process.platform !== 'win32') return { error: 'TikTok Ready is unavailable on Linux in this build' }
+    if (!captureAddon?.exportClip) return { error: 'This build cannot export clips' }
+    if (!isInsideClips(filePath) || !existsSync(filePath) || extname(filePath).toLowerCase() !== '.mp4')
+      return { error: 'Clip not found' }
+    const spaceError = await checkDerivedOutputSpace(filePath)
+    if (spaceError) return { error: spaceError }
+    let reservation: ReturnType<typeof reserveOutput> | undefined
+    markClipInUse(filePath)
+    try {
+      reservation = reserveOutput(tiktokReadyPath(filePath))
+      _event.sender.send('tiktok-ready-progress', filePath, 0)
+      const result = await trackOutputJob(captureAddon.exportClip(filePath, reservation.path,
+        { maxBytes: Number.MAX_SAFE_INTEGER, codec: 'auto', tiktokReady: true,
+          onProgress: fraction => {
+            if (!_event.sender.isDestroyed())
+              _event.sender.send('tiktok-ready-progress', filePath, Math.round(fraction * 95))
+          } }))
+      try { writeDerivedClipSidecar(filePath, result.path, result.duration, 0) }
+      catch (error) { showSaveError('clip', `Export saved, but its metadata could not be saved: ${saveError(error)}`, true) }
+      mainWindow?.webContents.send('clip-saved-refresh')
+      return result
+    } catch (error) {
+      return { error: saveError(error, 'TikTok Ready export failed') }
     } finally { reservation?.release(); releaseClipInUse(filePath) }
   })
 

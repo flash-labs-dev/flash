@@ -793,15 +793,29 @@ private:
 
 class ExportClipWorker final : public Napi::AsyncWorker {
 public:
-    ExportClipWorker(Napi::Env env, std::string input, std::string output, ExportOptions options)
+    ExportClipWorker(Napi::Env env, std::string input, std::string output, ExportOptions options,
+                     Napi::Function progress = Napi::Function())
         : AsyncWorker(env), deferred_(Napi::Promise::Deferred::New(env)),
-          input_(std::move(input)), output_(std::move(output)), options_(options) {}
+          input_(std::move(input)), output_(std::move(output)), options_(std::move(options)) {
+        if (!progress.IsEmpty()) {
+            progress_ = Napi::ThreadSafeFunction::New(env, progress, "clip export progress", 0, 1);
+            options_.progress = [this](double fraction) {
+                auto* value = new double(fraction);
+                const auto status = progress_.NonBlockingCall(value, [](Napi::Env env, Napi::Function callback, double* number) {
+                    callback.Call({Napi::Number::New(env, *number)});
+                    delete number;
+                });
+                if (status != napi_ok) delete value;
+            };
+        }
+    }
     Napi::Promise Promise() const { return deferred_.Promise(); }
     void Execute() override {
         try { result_ = CreateClipMuxer()->Export(input_, output_, options_); }
         catch (const std::exception& e) { SetError(e.what()); }
     }
     void OnOK() override {
+        if (progress_) progress_.Release();
         auto value = Napi::Object::New(Env());
         value.Set("path", result_.filePath);
         value.Set("duration", result_.durationSeconds);
@@ -812,11 +826,15 @@ public:
         value.Set("codec", result_.codec);
         deferred_.Resolve(value);
     }
-    void OnError(const Napi::Error& error) override { deferred_.Reject(error.Value()); }
+    void OnError(const Napi::Error& error) override {
+        if (progress_) progress_.Release();
+        deferred_.Reject(error.Value());
+    }
 private:
     Napi::Promise::Deferred deferred_;
     std::string input_, output_;
     ExportOptions options_;
+    Napi::ThreadSafeFunction progress_;
     ExportResult result_{};
 };
 
@@ -890,6 +908,13 @@ Napi::Value ExportClipBinding(const Napi::CallbackInfo& info) {
         return env.Undefined();
     }
     parsed.maxBytes = static_cast<uint64_t>(maxBytes);
+    if (!options.Get("tiktokReady").IsUndefined()) {
+        if (!options.Get("tiktokReady").IsBoolean()) {
+            Napi::TypeError::New(env, "tiktokReady must be a boolean").ThrowAsJavaScriptException();
+            return env.Undefined();
+        }
+        parsed.tiktokReady = options.Get("tiktokReady").As<Napi::Boolean>().Value();
+    }
     if (options.Get("maxHeight").IsNumber())
         parsed.maxHeight = options.Get("maxHeight").As<Napi::Number>().Uint32Value();
     for (const char* field : {"startSeconds", "endSeconds"}) {
@@ -951,7 +976,8 @@ Napi::Value ExportClipBinding(const Napi::CallbackInfo& info) {
     }
 
     auto* worker = new ExportClipWorker(env, info[0].As<Napi::String>().Utf8Value(),
-        info[1].As<Napi::String>().Utf8Value(), parsed);
+        info[1].As<Napi::String>().Utf8Value(), parsed,
+        options.Get("onProgress").IsFunction() ? options.Get("onProgress").As<Napi::Function>() : Napi::Function());
     auto promise = worker->Promise();
     worker->Queue();
     return promise;

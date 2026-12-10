@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "audio_tracks.h"
@@ -22,6 +23,9 @@ struct ExportOptions {
     uint32_t saturation = 100;   // percent; 100 skips the chroma pass entirely
     ExportCodecChoice codec = ExportCodecChoice::H264;
     uint32_t maxFps = 0;         // 0 = keep the source frame rate
+    bool tiktokReady = false;
+    bool tiktokSourceResolution = false; // internal fallback if 4K H.264 setup fails
+    std::function<void(double)> progress;
 };
 
 struct ExportResult {

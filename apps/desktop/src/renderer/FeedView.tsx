@@ -7,7 +7,7 @@ import { useClipAudio } from './editor/useClipAudio'
 import { useLiveMix } from './editor/useLiveMix'
 import { thumbnailFor, useThumbnail } from './thumbnails'
 import { usePlaybackVisibility } from './usePlaybackVisibility'
-import { type Clip, GameMark, Icon, RenameTitle, formatBytes, timeAgo } from './ui'
+import { type Clip, BoltIcon, GameMark, Icon, RenameTitle, formatBytes, timeAgo } from './ui'
 
 // The home screen. One clip owns the whole window; the next one is a single
 // flick away (wheel, arrow keys, J/K). The interface is white glyphs over a
@@ -60,6 +60,7 @@ export function FeedView({ clips, currentPath, onPathChange, filterLabel, onOpen
   const [exportBusy, setExportBusy] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [shareBusy, setShareBusy] = useState(false)
+  const [tiktokBusy, setTiktokBusy] = useState(false)
   const [shareResult, setShareResult] = useState<{ url: string; days: number } | null>(null)
   const [linkCopied, setLinkCopied] = useState(false)
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -243,6 +244,26 @@ export function FeedView({ clips, currentPath, onPathChange, filterLabel, onOpen
     }
   }
 
+  const makeTiktokReady = async () => {
+    if (!clip || tiktokBusy) return
+    const startedPath = clip.filePath
+    setTiktokBusy(true); setNote('Making TikTok Ready copy…')
+    const stopProgress = window.flash?.onTikTokReadyProgress((path, percent) => {
+      if (path === startedPath && currentPathRef.current === startedPath)
+        setNote(`Making TikTok Ready copy… ${percent}%`)
+    })
+    try {
+      const result = await window.flash?.tiktokReady(startedPath)
+      if (currentPathRef.current !== startedPath) return
+      setNote(result?.error ?? (result?.path
+        ? `TikTok Ready copy saved: ${result.width}×${result.height}, ${result.codec?.toUpperCase()}, ${formatBytes(result.bytes ?? 0)}`
+        : 'TikTok Ready export failed'))
+    } catch (error) {
+      if (currentPathRef.current === startedPath)
+        setNote(error instanceof Error ? error.message : 'TikTok Ready export failed')
+    } finally { stopProgress?.(); setTiktokBusy(false) }
+  }
+
   const copyFile = async () => {
     if (!clip) return
     const startedPath = clip.filePath
@@ -359,6 +380,10 @@ export function FeedView({ clips, currentPath, onPathChange, filterLabel, onOpen
                 <Icon name="link" size={15} /> {shareBusy ? 'Uploading…' : 'Share clip'}
               </button>
             )}
+            <button onClick={makeTiktokReady} disabled={tiktokBusy} className="btn"
+              title="Make a high-quality upload copy next to this clip">
+              <BoltIcon size={15} /> {tiktokBusy ? 'Working…' : 'TikTok Ready'}
+            </button>
             {note && <span role="status" style={{ fontSize: 12, color: 'var(--fg)', marginLeft: 6, textShadow: '0 1px 8px rgba(0,0,0,0.8)' }}>{note}</span>}
           </div>
         )}

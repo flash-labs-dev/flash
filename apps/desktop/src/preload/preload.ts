@@ -128,6 +128,9 @@ contextBridge.exposeInMainWorld('flash', {
     ipcRenderer.invoke('trim-clip', filePath, start, end),
   exportClip: (filePath: string, maxBytes: number, codec?: 'auto' | 'h264') =>
     ipcRenderer.invoke('export-clip', filePath, maxBytes, codec),
+  tiktokReady: (filePath: string) => ipcRenderer.invoke('tiktok-ready', filePath),
+  onTikTokReadyProgress: (callback: (filePath: string, percent: number) => void) =>
+    subscribe('tiktok-ready-progress', callback),
   // The editor needs every audio track separately, because a video element
   // decodes only the first one, and the keyframe list to know where a cut can
   // stay lossless.
@@ -238,6 +241,9 @@ export type FlashAPI = {
     Promise<{ path?: string; duration?: number; actualStartSeconds?: number; error?: string }>
   exportClip: (filePath: string, maxBytes: number, codec?: 'auto' | 'h264') =>
     Promise<{ path?: string; bytes?: number; width?: number; height?: number; bitrateKbps?: number; codec?: string; error?: string }>
+  tiktokReady: (filePath: string) =>
+    Promise<{ path?: string; bytes?: number; width?: number; height?: number; codec?: string; error?: string }>
+  onTikTokReadyProgress: (callback: (filePath: string, percent: number) => void) => () => void
   saveClipEdit: (filePath: string, options: {
     startSeconds: number
     endSeconds: number
