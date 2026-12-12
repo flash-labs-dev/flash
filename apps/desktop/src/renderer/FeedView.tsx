@@ -60,7 +60,10 @@ export function FeedView({ clips, currentPath, onPathChange, filterLabel, onOpen
   const [exportBusy, setExportBusy] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [shareBusy, setShareBusy] = useState(false)
-  const [tiktokBusy, setTiktokBusy] = useState(false)
+  const [uploadBusy, setUploadBusy] = useState(false)
+  // Saving a copy makes the feed jump to it, which clears the note; this carries
+  // the "saved" message across.
+  const savedNote = useRef<{ path: string; text: string } | null>(null)
   const [shareResult, setShareResult] = useState<{ url: string; days: number } | null>(null)
   const [linkCopied, setLinkCopied] = useState(false)
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -82,7 +85,8 @@ export function FeedView({ clips, currentPath, onPathChange, filterLabel, onOpen
 
   // A note describes the clip it was made on; moving on clears it.
   useEffect(() => {
-    setNote(null); setCopied(null); setShareResult(null); setExportOpen(false); setTime(0); setDuration(clip?.durationSec ?? 0)
+    setNote(savedNote.current && savedNote.current.path === clip?.filePath ? savedNote.current.text : null); savedNote.current = null
+    setCopied(null); setShareResult(null); setExportOpen(false); setTime(0); setDuration(clip?.durationSec ?? 0)
     return () => clearTimeout(copiedTimer.current)
   }, [clip?.filePath])
 
@@ -244,24 +248,25 @@ export function FeedView({ clips, currentPath, onPathChange, filterLabel, onOpen
     }
   }
 
-  const makeTiktokReady = async () => {
-    if (!clip || tiktokBusy) return
+  const makeUploadReady = async () => {
+    if (!clip || uploadBusy) return
     const startedPath = clip.filePath
-    setTiktokBusy(true); setNote('Making TikTok Ready copy…')
-    const stopProgress = window.flash?.onTikTokReadyProgress((path, percent) => {
+    setUploadBusy(true); setNote('Making Upload Ready copy…')
+    const stopProgress = window.flash?.onUploadReadyProgress((path, percent) => {
       if (path === startedPath && currentPathRef.current === startedPath)
-        setNote(`Making TikTok Ready copy… ${percent}%`)
+        setNote(`Making Upload Ready copy… ${percent}%`)
     })
     try {
-      const result = await window.flash?.tiktokReady(startedPath)
-      if (currentPathRef.current !== startedPath) return
-      setNote(result?.error ?? (result?.path
-        ? `TikTok Ready copy saved: ${result.width}×${result.height}, ${result.codec?.toUpperCase()}, ${formatBytes(result.bytes ?? 0)}`
-        : 'TikTok Ready export failed'))
+      const result = await window.flash?.uploadReady(startedPath)
+      const text = result?.error ?? (result?.path
+        ? `Upload Ready copy saved: ${result.width}×${result.height}, ${result.codec?.toUpperCase()}, ${formatBytes(result.bytes ?? 0)}`
+        : 'Upload Ready export failed')
+      if (result?.path && currentPathRef.current === startedPath) savedNote.current = { path: result.path, text }
+      if (currentPathRef.current === startedPath || currentPathRef.current === result?.path) setNote(text)
     } catch (error) {
       if (currentPathRef.current === startedPath)
-        setNote(error instanceof Error ? error.message : 'TikTok Ready export failed')
-    } finally { stopProgress?.(); setTiktokBusy(false) }
+        setNote(error instanceof Error ? error.message : 'Upload Ready export failed')
+    } finally { stopProgress?.(); setUploadBusy(false) }
   }
 
   const copyFile = async () => {
@@ -380,9 +385,9 @@ export function FeedView({ clips, currentPath, onPathChange, filterLabel, onOpen
                 <Icon name="link" size={15} /> {shareBusy ? 'Uploading…' : 'Share clip'}
               </button>
             )}
-            <button onClick={makeTiktokReady} disabled={tiktokBusy} className="btn"
+            <button onClick={makeUploadReady} disabled={uploadBusy} className="btn"
               title="Make a high-quality upload copy next to this clip">
-              <BoltIcon size={15} /> {tiktokBusy ? 'Working…' : 'TikTok Ready'}
+              <BoltIcon size={15} /> {uploadBusy ? 'Working…' : 'Upload Ready'}
             </button>
             {note && <span role="status" style={{ fontSize: 12, color: 'var(--fg)', marginLeft: 6, textShadow: '0 1px 8px rgba(0,0,0,0.8)' }}>{note}</span>}
           </div>

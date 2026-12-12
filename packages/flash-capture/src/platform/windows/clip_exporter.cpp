@@ -3,7 +3,7 @@
 #include "media_output.h"
 #include "audio_track_order.h"
 #include "color_space.h"
-#include "tiktok_processor.h"
+#include "upload_processor.h"
 #include "mp4_faststart.h"
 #include "../../core/frame_window.h"
 
@@ -244,13 +244,13 @@ ExportPlan PlanShareCopy(uint32_t sourceWidth, uint32_t sourceHeight, uint32_t f
 // Encoder settings the sink writer hands to whichever encoder it creates. All
 // of them are requests: an encoder that cannot honour one ignores it, and the
 // caller falls back to no settings at all if the set is refused outright.
-ComPtr<IMFAttributes> EncoderSettings(const ExportPlan& plan, bool tiktokReady = false) {
+ComPtr<IMFAttributes> EncoderSettings(const ExportPlan& plan, bool uploadReady = false) {
     ComPtr<IMFAttributes> settings;
     Check(MFCreateAttributes(&settings, 7), "MFCreateAttributes(encoder)");
     settings->SetUINT32(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_PeakConstrainedVBR);
     settings->SetUINT32(CODECAPI_AVEncCommonMeanBitRate, plan.videoKbps * 1000);
     settings->SetUINT32(CODECAPI_AVEncCommonMaxBitRate,
-        tiktokReady ? 120000000 : plan.videoKbps * 1500);
+        uploadReady ? 120000000 : plan.videoKbps * 1500);
     settings->SetUINT32(CODECAPI_AVEncMPVDefaultBPictureCount, 2);
     // Four seconds between keyframes: a share copy is watched start to finish,
     // and every keyframe spent on seekability is bits taken from the picture.
@@ -352,9 +352,9 @@ static ExportResult EncodeClip(const std::string& inputPath, const std::string& 
             : 0;
         ExportPlan plan = retry ? usedPlan : PlanShareCopy(sourceWidth, sourceHeight, fps, span,
             options, codec, sourceKbps);
-        if (options.tiktokReady && !retry) {
-            plan.height = options.tiktokSourceResolution ? sourceHeight : 2160;
-            plan.width = options.tiktokSourceResolution ? sourceWidth : 3840;
+        if (options.uploadReady && !retry) {
+            plan.height = options.uploadSourceResolution ? sourceHeight : 2160;
+            plan.width = options.uploadSourceResolution ? sourceWidth : 3840;
             plan.fps = 60;
             plan.videoKbps = 85000;
             plan.audioKbps = 320;
@@ -364,16 +364,16 @@ static ExportResult EncodeClip(const std::string& inputPath, const std::string& 
         usedPlan = plan;
 
         // Ask the reader for decoded NV12 already scaled to the target size.
-        auto videoInput = MakeType(MFMediaType_Video, options.tiktokReady ? MFVideoFormat_RGB32 : MFVideoFormat_NV12);
+        auto videoInput = MakeType(MFMediaType_Video, options.uploadReady ? MFVideoFormat_RGB32 : MFVideoFormat_NV12);
         Check(MFSetAttributeSize(videoInput.Get(), MF_MT_FRAME_SIZE,
-            options.tiktokReady ? sourceWidth : plan.width, options.tiktokReady ? sourceHeight : plan.height), "set export frame size");
+            options.uploadReady ? sourceWidth : plan.width, options.uploadReady ? sourceHeight : plan.height), "set export frame size");
         Check(reader->SetStreamSelection(videoStream, TRUE), "select video stream");
         Check(reader->SetCurrentMediaType(videoStream, nullptr, videoInput.Get()), "set decoded video type");
         ComPtr<IMFMediaType> actualVideo;
         Check(reader->GetCurrentMediaType(videoStream, &actualVideo), "get decoded video type");
         TagBt709Limited(actualVideo.Get());   // the reader hands back an untagged type
         uint32_t outWidth = plan.width, outHeight = plan.height;
-        if (!options.tiktokReady) MFGetAttributeSize(actualVideo.Get(), MF_MT_FRAME_SIZE, &outWidth, &outHeight);
+        if (!options.uploadReady) MFGetAttributeSize(actualVideo.Get(), MF_MT_FRAME_SIZE, &outWidth, &outHeight);
 
         auto audioInput = MakeType(MFMediaType_Audio, MFAudioFormat_Float);
         Check(audioInput->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, kMixChannels), "mix channels");
@@ -478,14 +478,14 @@ static ExportResult EncodeClip(const std::string& inputPath, const std::string& 
         setup(writer->AddStream(videoTarget.Get(), &videoOut), "AddStream(video)");
         // Only size-limited exports get tuned encoder settings; the editor's
         // full-quality save keeps the encoder defaults.
-        auto writerInput = options.tiktokReady ? MakeType(MFMediaType_Video, MFVideoFormat_RGB32) : actualVideo;
-        if (options.tiktokReady) {
-            Check(MFSetAttributeSize(writerInput.Get(), MF_MT_FRAME_SIZE, outWidth, outHeight), "TikTok input size");
-            Check(MFSetAttributeRatio(writerInput.Get(), MF_MT_FRAME_RATE, 60, 1), "TikTok input rate");
-            Check(MFSetAttributeRatio(writerInput.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1), "TikTok input aspect");
-            Check(writerInput->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive), "TikTok input progressive");
+        auto writerInput = options.uploadReady ? MakeType(MFMediaType_Video, MFVideoFormat_RGB32) : actualVideo;
+        if (options.uploadReady) {
+            Check(MFSetAttributeSize(writerInput.Get(), MF_MT_FRAME_SIZE, outWidth, outHeight), "Upload Ready input size");
+            Check(MFSetAttributeRatio(writerInput.Get(), MF_MT_FRAME_RATE, 60, 1), "Upload Ready input rate");
+            Check(MFSetAttributeRatio(writerInput.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1), "Upload Ready input aspect");
+            Check(writerInput->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive), "Upload Ready input progressive");
         }
-        if ((!limited && !options.tiktokReady) || FAILED(writer->SetInputMediaType(videoOut, writerInput.Get(), EncoderSettings(plan, options.tiktokReady).Get())))
+        if ((!limited && !options.uploadReady) || FAILED(writer->SetInputMediaType(videoOut, writerInput.Get(), EncoderSettings(plan, options.uploadReady).Get())))
             setup(writer->SetInputMediaType(videoOut, writerInput.Get(), nullptr), "SetInputMediaType(video)");
 
         DWORD audioOut = 0;
@@ -543,14 +543,14 @@ static ExportResult EncodeClip(const std::string& inputPath, const std::string& 
         FrameGrid grid{plan.fps};
         const LONGLONG frameTicks = 10000000LL / (std::max)(1u, plan.fps);
         bool wroteVideo = false;
-        std::unique_ptr<TiktokProcessor> processor;
-        if (options.tiktokReady) processor = std::make_unique<TiktokProcessor>(sourceWidth, sourceHeight, outWidth, outHeight);
+        std::unique_ptr<UploadProcessor> processor;
+        if (options.uploadReady) processor = std::make_unique<UploadProcessor>(sourceWidth, sourceHeight, outWidth, outHeight);
         struct TimedSample { LONGLONG time; ComPtr<IMFSample> sample; };
         std::deque<TimedSample> window;
         int64_t nextSlot = 0;
         const int64_t outputCount = static_cast<int64_t>(std::ceil(span * 60.0));
         const LONGLONG shutterHalfTicks = 125000;
-        auto emitTikTok = [&](bool flush, LONGLONG newest) {
+        auto emitUpload = [&](bool flush, LONGLONG newest) {
             while (nextSlot < outputCount && !window.empty()) {
                 const LONGLONG center = (nextSlot * 10000000LL + 5000000LL) / 60;
                 if (!flush && newest < center + shutterHalfTicks) break;
@@ -567,9 +567,9 @@ static ExportResult EncodeClip(const std::string& inputPath, const std::string& 
                 auto outputSample = processor->Process(frames, weights);
                 const LONGLONG at = nextSlot * 10000000LL / 60;
                 const LONGLONG until = (nextSlot + 1) * 10000000LL / 60;
-                Check(outputSample->SetSampleTime(at), "set TikTok frame time");
-                Check(outputSample->SetSampleDuration(until - at), "set TikTok frame duration");
-                Check(writer->WriteSample(videoOut, outputSample.Get()), "WriteSample(TikTok video)");
+                Check(outputSample->SetSampleTime(at), "set Upload Ready frame time");
+                Check(outputSample->SetSampleDuration(until - at), "set Upload Ready frame duration");
+                Check(writer->WriteSample(videoOut, outputSample.Get()), "WriteSample(Upload Ready video)");
                 wroteVideo = true;
                 lastEnd = until;
                 writeAudioUpTo(at);
@@ -594,9 +594,9 @@ static ExportResult EncodeClip(const std::string& inputPath, const std::string& 
             // start from and the requested start piled up on timestamp zero.
             if (time < startTicks) continue;
             LONGLONG rebased = time - startTicks;
-            if (options.tiktokReady) {
+            if (options.uploadReady) {
                 window.push_back({rebased, CopyRgbSample(sample, sourceWidth, sourceHeight)});
-                emitTikTok(false, rebased);
+                emitUpload(false, rebased);
                 continue;
             }
             if (regrid) {
@@ -631,7 +631,7 @@ static ExportResult EncodeClip(const std::string& inputPath, const std::string& 
             wroteVideo = true;
             writeAudioUpTo(rebased);
         }
-        if (options.tiktokReady) emitTikTok(true, 0);
+        if (options.uploadReady) emitUpload(true, 0);
         if (!wroteVideo) throw std::runtime_error("export range contains no video samples");
         // Stop at the video end: the mix buffer carries a second of slack so a late
         // audio packet is never clipped, and writing all of it would leave the
@@ -685,7 +685,7 @@ ExportResult ExportClip(const std::string& inputPath, const std::string& outputP
     const std::string attemptPath(utf8.begin(), utf8.end());
 
     MfScope mf;
-    const std::vector<ExportCodec> ladder = options.tiktokReady
+    const std::vector<ExportCodec> ladder = options.uploadReady
         ? (options.codec == ExportCodecChoice::Auto && HasHardwareEncoder(MFVideoFormat_HEVC)
             ? std::vector<ExportCodec>{ExportCodec::Hevc, ExportCodec::H264}
             : std::vector<ExportCodec>{ExportCodec::H264})
@@ -701,10 +701,10 @@ ExportResult ExportClip(const std::string& inputPath, const std::string& outputP
                 try {
                     result = EncodeClip(inputPath, attemptPath, options, plan, round != 0, codec);
                 } catch (const std::exception& error) {
-                    if (options.tiktokReady && codec == ExportCodec::H264 &&
-                        !options.tiktokSourceResolution && !dynamic_cast<const std::invalid_argument*>(&error)) {
+                    if (options.uploadReady && codec == ExportCodec::H264 &&
+                        !options.uploadSourceResolution && !dynamic_cast<const std::invalid_argument*>(&error)) {
                         ExportOptions fallback = options;
-                        fallback.tiktokSourceResolution = true;
+                        fallback.uploadSourceResolution = true;
                         result = EncodeClip(inputPath, attemptPath, fallback, plan, false, codec);
                     } else {
                         // A copy that already fits outranks a failed retry.
@@ -719,7 +719,7 @@ ExportResult ExportClip(const std::string& inputPath, const std::string& outputP
                     }
                 }
                 if (result.bytes <= options.maxBytes && (!kept || result.bytes > best.bytes)) {
-                    if (options.tiktokReady) FastStartMp4(attempt);
+                    if (options.uploadReady) FastStartMp4(attempt);
                     std::filesystem::rename(attempt, output.Partial());
                     best = result;
                     kept = true;
