@@ -43,7 +43,7 @@ if(WIN32)
     src/core/ring_buffer.cpp
     src/platform/windows/clip_writer.cpp
     src/platform/windows/clip_exporter.cpp
-    src/platform/windows/tiktok_processor.cpp
+    src/platform/windows/upload_processor.cpp
     src/platform/windows/mp4_faststart.cpp
     src/platform/windows/clip_trimmer.cpp
     src/platform/windows/smart_render.cpp

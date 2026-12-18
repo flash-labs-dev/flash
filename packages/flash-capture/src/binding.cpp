@@ -908,12 +908,12 @@ Napi::Value ExportClipBinding(const Napi::CallbackInfo& info) {
         return env.Undefined();
     }
     parsed.maxBytes = static_cast<uint64_t>(maxBytes);
-    if (!options.Get("tiktokReady").IsUndefined()) {
-        if (!options.Get("tiktokReady").IsBoolean()) {
-            Napi::TypeError::New(env, "tiktokReady must be a boolean").ThrowAsJavaScriptException();
+    if (!options.Get("uploadReady").IsUndefined()) {
+        if (!options.Get("uploadReady").IsBoolean()) {
+            Napi::TypeError::New(env, "uploadReady must be a boolean").ThrowAsJavaScriptException();
             return env.Undefined();
         }
-        parsed.tiktokReady = options.Get("tiktokReady").As<Napi::Boolean>().Value();
+        parsed.uploadReady = options.Get("uploadReady").As<Napi::Boolean>().Value();
     }
     if (options.Get("maxHeight").IsNumber())
         parsed.maxHeight = options.Get("maxHeight").As<Napi::Number>().Uint32Value();
