@@ -21,6 +21,7 @@ import { byteRange } from '../shared/byteRange'
 import { createClipDeletion, type DeleteResult } from '../shared/clipDeletion'
 import { getTheme } from '../shared/themes'
 import { exportSuffix, type ExportCodecChoice } from '../shared/exportLimits'
+import { exportLinuxUpload } from './linuxUploadReady'
 import { uploadReadyPath } from '../shared/uploadReady'
 import { resolveGameSettings, type PerGameSettings } from '../shared/perGame'
 import { resolveClipFilename, validateClipName } from '../shared/rename'
@@ -2408,8 +2409,9 @@ function setupIPC() {
   })
 
   ipcMain.handle('upload-ready', async (_event, filePath: string) => {
-    if (process.platform !== 'win32') return { error: 'Upload Ready is unavailable on Linux in this build' }
-    if (!captureAddon?.exportClip) return { error: 'This build cannot export clips' }
+    const linux = process.platform === 'linux'
+    if (!linux && (process.platform !== 'win32' || !captureAddon?.exportClip))
+      return { error: 'This build cannot export clips' }
     if (!isInsideClips(filePath) || !existsSync(filePath) || extname(filePath).toLowerCase() !== '.mp4')
       return { error: 'Clip not found' }
     const spaceError = await checkDerivedOutputSpace(filePath)
@@ -2419,12 +2421,14 @@ function setupIPC() {
     try {
       reservation = reserveOutput(uploadReadyPath(filePath))
       _event.sender.send('upload-ready-progress', filePath, 0)
-      const result = await trackOutputJob(captureAddon.exportClip(filePath, reservation.path,
-        { maxBytes: Number.MAX_SAFE_INTEGER, codec: 'auto', uploadReady: true,
-          onProgress: fraction => {
-            if (!_event.sender.isDestroyed())
-              _event.sender.send('upload-ready-progress', filePath, Math.round(fraction * 95))
-          } }))
+      const onProgress = (fraction: number) => {
+        if (!_event.sender.isDestroyed())
+          _event.sender.send('upload-ready-progress', filePath, Math.round(fraction * 95))
+      }
+      const result = await trackOutputJob(linux
+        ? exportLinuxUpload(filePath, reservation.path, onProgress)
+        : captureAddon!.exportClip!(filePath, reservation.path,
+          { maxBytes: Number.MAX_SAFE_INTEGER, codec: 'auto', uploadReady: true, onProgress }))
       try { writeDerivedClipSidecar(filePath, result.path, result.duration, 0) }
       catch (error) { showSaveError('clip', `Export saved, but its metadata could not be saved: ${saveError(error)}`, true) }
       mainWindow?.webContents.send('clip-saved-refresh')
