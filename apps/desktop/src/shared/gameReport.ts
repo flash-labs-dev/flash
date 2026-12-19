@@ -118,13 +118,13 @@ export function inStoreFolder(path: string): boolean {
 // The name as it is sent: a bare file name ending in .exe, printable, short.
 // Anything else (a path, an empty name, control or formatting characters) is
 // not a program name and is never sent.
-export function reportableExe(exe: unknown): string | null {
+export function reportableExe(exe: unknown, linux = false): string | null {
   if (typeof exe !== 'string') return null
   const name = exe.trim()
   if (!name || [...name].length > GAME_REPORT_EXE_MAX) return null
   if (/[\\/:*?"<>|]/.test(name)) return null
   if (/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\uFFFE\uFFFF]/u.test(name)) return null
-  if (!/^.+\.exe$/i.test(name)) return null
+  if (!(linux && /^[a-z0-9_][a-z0-9_.+-]*$/i.test(name)) && !/^.+\.exe$/i.test(name)) return null
   return name
 }
 
@@ -141,13 +141,13 @@ export function voteInput(salt: string, exe: string): string {
   return `flash-game-vote:${salt}:${exe.toLowerCase()}`
 }
 
-export type GameReport = { exe: string; productName: string; vote: string }
+export type GameReport = { exe: string; productName: string; vote: string; platform?: 'linux' }
 
 // The whole request body. Nothing is added to it anywhere else.
-export function buildGameReport(exe: unknown, productName: unknown, vote: unknown): GameReport | null {
-  const name = reportableExe(exe)
+export function buildGameReport(exe: unknown, productName: unknown, vote: unknown, linux = false): GameReport | null {
+  const name = reportableExe(exe, linux)
   if (!name || typeof vote !== 'string' || !/^[0-9a-f]{64}$/.test(vote)) return null
-  return { exe: name, productName: cleanProductName(productName), vote }
+  return { exe: name, productName: cleanProductName(productName), vote, ...(linux && !/\.exe$/i.test(name) ? { platform: 'linux' as const } : {}) }
 }
 
 export type CandidateProcess = { pid: number; exe: string; path: string; workingSet: number }
@@ -166,11 +166,11 @@ export type CandidateProcess = { pid: number; exe: string; path: string; working
 //   beside it;
 // - fullscreen, unless the store folder already says it is a game.
 export function looksLikeUnknownGame(process: CandidateProcess, focus: {
-  fullscreen: boolean; ownPid: number; known: (exe: string) => boolean; folder: (path: string) => InstallFolder | null
+  linux?: boolean; fullscreen: boolean; ownPid: number; known: (exe: string) => boolean; folder: (path: string) => InstallFolder | null
 }): boolean {
   const exe = process.exe.toLowerCase()
-  if (!reportableExe(process.exe) || process.pid === focus.ownPid) return false
-  if (NOT_GAMES.has(exe) || focus.known(exe)) return false
+  if (!reportableExe(process.exe, focus.linux) || process.pid === focus.ownPid) return false
+  if (NOT_GAMES.has(exe) || (focus.linux && NOT_GAMES.has(exe + '.exe')) || focus.known(exe)) return false
   const path = process.path.toLowerCase().replace(/\//g, '\\')
   // System and Store-app programs, and anything Flash cannot read the path of, are left alone.
   if (!path || /^[a-z]:\\windows\\/.test(path) || path.includes('\\windowsapps\\')) return false

@@ -3,7 +3,7 @@ import { looksLikeUnknownGame, type CandidateProcess, type InstallFolder } from 
 export const GAME_EXIT_GRACE_MS = 60_000
 
 export function recordingCandidate(process: CandidateProcess | undefined, focus: {
-  fullscreen: boolean; ownPid: number; known: (exe: string) => boolean; folder: (path: string) => InstallFolder | null
+  linux?: boolean; fullscreen: boolean; ownPid: number; known: (exe: string) => boolean; folder: (path: string) => InstallFolder | null
 }): boolean {
   return !!process && focus.fullscreen && looksLikeUnknownGame(process, focus)
 }

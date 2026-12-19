@@ -1,5 +1,7 @@
 // L1 backend: not yet compiled or run on Linux hardware.
 #include "linux_backend.h"
+#include "x11.h"
+#include <chrono>
 #include "../../core/capture_clock.h"
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
@@ -233,7 +235,24 @@ class PipeWireVideo final : public VideoSource {
         }
         return retry;
     }
+    bool x11_ = false;
+    DisplayInfo display_{};
+    void RunX11() {
+        XScreen screen;
+        while (running_) {
+            const auto next = std::chrono::steady_clock::now() + std::chrono::microseconds(1000000 / fps_);
+            if (!screen.Grab(display_, CaptureClockUs(), [this](const FrameData& frame) { Deliver(frame); })) {
+                std::lock_guard lock(mutex_);
+                error_ = "X11 screen read failed. Check display layout and pixel format.";
+                break;
+            }
+            pending_ = false;
+            std::this_thread::sleep_until(next);
+        }
+        healthy_ = false; pending_ = false; running_ = false;
+    }
     void Run() {
+        if (x11_) return RunX11();
         auto* context = g_main_context_new(); g_main_context_push_thread_default(context);
         int failures = 0;
         while (running_) {
@@ -256,7 +275,15 @@ class PipeWireVideo final : public VideoSource {
     }
 public:
     ~PipeWireVideo() override { Stop(); g_object_unref(cancel_); }
-    bool Initialize(uint32_t fps, uint32_t width, uint32_t height, uint32_t) override {
+    bool Initialize(uint32_t fps, uint32_t width, uint32_t height, uint32_t id) override {
+        x11_ = UseX11();
+        if (x11_) {
+            auto displays = XScreen().Displays();
+            if (id >= displays.size()) return false;
+            display_ = displays[id];
+            width = display_.width;
+            height = display_.height;
+        }
         fps_ = fps; width_ = width; height_ = height; return fps && width && height;
     }
     bool Start(FrameCallback callback) override {
@@ -275,7 +302,7 @@ public:
     bool IsHealthy() const override { return healthy_; }
     bool IsPending() const override { return pending_; }
     std::string GetCaptureError() const override { std::lock_guard lock(mutex_); return error_; }
-    std::string GetCaptureBackend() const override { return "portal-pipewire (L1, untested on hardware)"; }
+    std::string GetCaptureBackend() const override { return x11_ ? "X11 (XCB)" : "portal-pipewire (L1, untested on hardware)"; }
     uint32_t GetWidth() const override { return width_; }
     uint32_t GetHeight() const override { return height_; }
     uint32_t GetOutputWidth() const override { return width_; }

@@ -166,7 +166,8 @@ def parse_game_report(data):
     if not isinstance(exe, str) or not isinstance(product, str) or not isinstance(vote, str):
         return None
     exe = exe.strip()
-    if not 5 <= len(exe) <= MAX_GAME_EXE or not GAME_EXE.match(exe) or unsafe_text(exe):
+    native = data.get("platform") == "linux" and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", exe)
+    if len(exe) > MAX_GAME_EXE or unsafe_text(exe) or not (native or GAME_EXE.match(exe)):
         return None
     if not GAME_VOTE.match(vote):
         return None

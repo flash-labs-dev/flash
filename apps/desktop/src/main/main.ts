@@ -1,3 +1,5 @@
+import { linuxVoiceStatus, startLinuxVoice, stopLinuxVoice } from './linuxVoice'
+import { linuxFocus } from './linuxFocus'
 import { app, BrowserWindow, globalShortcut, Tray, Menu, nativeImage, ipcMain, screen, shell, dialog, clipboard, ClipboardItem, powerMonitor, protocol, net, Notification } from 'electron'
 import { join, basename, dirname, extname } from 'path'
 import { release, tmpdir } from 'os'
@@ -508,6 +510,7 @@ function applyAudioLanes() {
 }
 
 function applyVoicePhrases() {
+  if (process.platform === 'linux') return applyVoiceEnabled()
   if (!captureAddon?.setVoicePhrases) return
   try {
     if (!captureAddon.setVoicePhrases(configuredVoicePhrases())) {
@@ -517,18 +520,24 @@ function applyVoicePhrases() {
 }
 
 function applyVoiceThreshold() {
+  if (process.platform === 'linux') return applyVoiceEnabled()
   if (!captureAddon?.setVoiceThreshold) return
   try { captureAddon.setVoiceThreshold(settings.voiceRawFloor, settings.voiceCooldownMs) }
   catch (error) { console.warn('Could not apply voice threshold', error) }
 }
 
 function applyVoiceEnabled() {
+  if (process.platform === 'linux') {
+    if (!settings.voiceEnabled) return stopLinuxVoice()
+    return startLinuxVoice(configuredVoicePhrases(), settings.voiceRawFloor, settings.voiceCooldownMs, handleVoiceCommand)
+  }
   if (!captureAddon?.setVoiceEnabled) return
   try { captureAddon.setVoiceEnabled(settings.voiceEnabled) }
   catch (error) { console.warn('Could not update voice activation', error) }
 }
 
 function initializeVoiceActivation() {
+  if (process.platform === 'linux') return applyVoiceEnabled()
   if (!captureAddon) return
   if (captureAddon.onVoiceCommand) {
     try { captureAddon.onVoiceCommand(handleVoiceCommand) }
@@ -540,7 +549,7 @@ function initializeVoiceActivation() {
 }
 
 function readVoiceStatus(): VoiceStatus {
-  if (process.platform === 'linux') return { available: false, language: '', error: 'Voice activation is not available on Linux. Use a hotkey or a compositor shortcut.' }
+  if (process.platform === 'linux') return linuxVoiceStatus()
   if (!captureAddon) {
     return { available: false, language: '', error: 'Capture engine not available.' }
   }
@@ -1110,7 +1119,7 @@ async function checkDiskSpace(): Promise<string | null> {
 }
 
 async function checkDerivedOutputSpace(filePath: string, maxBytes?: number): Promise<string | null> {
-  if (process.platform !== 'win32') return null
+  if (process.platform !== 'win32' && process.platform !== 'linux') return null
   try {
     const fs = await statfs(dirname(filePath))
     const sourceBytes = statSync(filePath).size
@@ -1390,9 +1399,9 @@ type DetectedGame = { name: string; pid: number; exe: string; path?: string }
 // in 21ms. For an app whose whole argument is that it is lighter than Medal,
 // that was the wrong number to leave in the background.
 function snapshot(): ProcessSnapshot | null {
-  try { if (captureAddon?.listProcesses) return captureAddon.listProcesses() }
+  try { if (captureAddon?.listProcesses) return process.platform === 'linux' ? { ...captureAddon.listProcesses(), ...linuxFocus() } : captureAddon.listProcesses() }
   catch (error) { console.warn('Could not list native processes', error) }
-  try { return process.platform === 'linux' ? linuxProcessSnapshot() : null }
+  try { return process.platform === 'linux' ? { ...linuxProcessSnapshot(), ...linuxFocus() } : null }
   catch (error) { console.warn('Could not read /proc', error); return null }
 }
 
@@ -1429,14 +1438,15 @@ function detectCurrentGame(current: ProcessSnapshot | null = snapshot()): Detect
   const known = detectKnownGame(current.processes, current.foregroundPid)
   if (known) return known
   if (process.platform === 'linux') {
-    const game = current.processes.filter(p => p.steamAppId && !isLinuxInfrastructure(p.exe) && !ignoredExecutables.has(p.exe.toLowerCase()))
-      .sort((a, b) => b.workingSet - a.workingSet)[0]
-    return game ? { name: `Steam ${game.steamAppId}`, pid: game.pid, exe: game.exe, path: game.path } : null
+    const steam = current.processes.filter(p => p.steamAppId && !isLinuxInfrastructure(p.exe) && !ignoredExecutables.has(p.exe.toLowerCase()))
+      .sort((a, b) => b.workingSet - a.workingSet)
+    const game = steam.find(p => p.pid === current.foregroundPid) ?? steam[0]
+    if (game) return { name: `Steam ${game.steamAppId}`, pid: game.pid, exe: game.exe, path: game.path }
   }
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' || process.platform === 'linux') {
     const focused = current.processes.find(entry => entry.pid === current.foregroundPid)
     if (recordingCandidate(focused, {
-      fullscreen: current.foregroundFullscreen === true, ownPid: process.pid,
+      linux: process.platform === 'linux', fullscreen: current.foregroundFullscreen === true, ownPid: process.pid,
       known: knownOrAnswered, folder: installFolder,
     })) return { name: focused!.exe.replace(/\.exe$/i, ''), pid: focused!.pid, exe: focused!.exe, path: focused!.path }
   }
@@ -1448,7 +1458,7 @@ function startGameDetection() {
   const poll = () => {
     const current = snapshot()
     const game = detectCurrentGame(current)
-    watchForUnknownGame(current, game && GAME_DB[game.exe.toLowerCase()] ? game : null)
+    watchForUnknownGame(current, game && GAME_DB[game.exe.toLowerCase()] ? game : null, game?.pid)
     // Re-arm on a PID change too — relaunching a game keeps the name but the old
     // process tree is gone, and audio would stay bound to a dead PID.
     // `game?.name` is undefined when nothing runs and currentGame is null, so
@@ -1527,8 +1537,8 @@ function installFolder(path: string): InstallFolder | null {
   return found
 }
 
-function watchForUnknownGame(current: ProcessSnapshot | null, game: DetectedGame | null) {
-  if (process.platform !== 'win32' || !settings.gameReports || !current) return
+function watchForUnknownGame(current: ProcessSnapshot | null, game: DetectedGame | null, detectedPid?: number) {
+  if (!['linux', 'win32'].includes(process.platform) || !settings.gameReports || !current) return
   if (pendingGameQuestion) {
     // Ask once the program has closed (every copy of it) and nothing known is running.
     const exe = pendingGameQuestion.exe.toLowerCase()
@@ -1540,15 +1550,19 @@ function watchForUnknownGame(current: ProcessSnapshot | null, game: DetectedGame
     }
     return
   }
-  const focused = game ? undefined : current.processes.find(entry => entry.pid === current.foregroundPid)
+  // Without compositor focus, only consider the detected Steam process.
+  // The store-folder evidence check still applies without fullscreen.
+  const focused = game ? undefined : current.processes.find(entry =>
+    current.foregroundPid ? entry.pid === current.foregroundPid :
+      process.platform === 'linux' && entry.steamAppId && entry.pid === detectedPid)
   const candidate: CandidateProcess | null = focused && looksLikeUnknownGame(focused, {
-    fullscreen: current.foregroundFullscreen === true, ownPid: process.pid, known: knownOrAnswered, folder: installFolder,
+    linux: process.platform === 'linux', fullscreen: current.foregroundFullscreen === true, ownPid: process.pid, known: knownOrAnswered, folder: installFolder,
   }) ? focused : null
   const ready = unknownGameTracker.observe(candidate, Date.now())
   if (!ready) return
   pendingGameQuestion = { exe: ready.exe, productName: '' }
   const question = pendingGameQuestion
-  readProductName(ready.path).then(name => { question.productName = name })
+  if (process.platform === 'win32') readProductName(ready.path).then(name => { question.productName = name })
 }
 
 // The product name from the program's version information, read once when a
@@ -1636,7 +1650,7 @@ function gameVoteSalt(): string {
 
 async function sendGameReport(exe: string, productName: string) {
   const vote = createHash('sha256').update(voteInput(gameVoteSalt(), exe)).digest('hex')
-  const report = buildGameReport(exe, productName, vote)
+  const report = buildGameReport(exe, productName, vote, process.platform === 'linux')
   if (!report) return
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 10_000)
@@ -3205,8 +3219,8 @@ app.on('ready', () => {
       saveSettings()
     }
     try {
-      // With Always record off, Windows builds the pipeline only when a game starts.
-      const status = captureAddon.initialize(activeClipsFolder(), sessionDisplayId, settings.alwaysRecord || process.platform !== 'win32')
+      // With Always record off, Windows and Linux build the pipeline only when a game starts.
+      const status = captureAddon.initialize(activeClipsFolder(), sessionDisplayId, settings.alwaysRecord || !['linux', 'win32'].includes(process.platform))
       if (status.error) {
         console.warn('Capture init warning:', status.error)
         captureStatusError = status.error
@@ -3302,7 +3316,8 @@ app.on('will-quit', () => {
   matchWatchers?.stop()
   if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = null }
   if (pruneTimer) { clearInterval(pruneTimer); pruneTimer = null }
-  try { captureAddon?.setVoiceEnabled?.(false) } catch { /* ignore */ }
+  if (process.platform === 'linux') stopLinuxVoice()
+  else try { captureAddon?.setVoiceEnabled?.(false) } catch { /* ignore */ }
   try { captureAddon?.stopReplayBuffer() } catch { /* ignore */ }
   if (primaryInstance) endLog()
 })

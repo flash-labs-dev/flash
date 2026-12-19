@@ -1,5 +1,6 @@
 // L1 backend: not yet compiled or run on Linux hardware.
 #include "linux_backend.h"
+#include "x11.h"
 #include "../../core/voice_trigger.h"
 #include <cstdlib>
 #include <string>
@@ -24,6 +25,7 @@ bool PlatformSupportsPerAppAudio() {
     return stat(path.c_str(), &info) == 0 && S_ISSOCK(info.st_mode);
 }
 std::vector<DisplayInfo> ListPlatformDisplays() {
+    if (UseX11()) return XScreen().Displays();
     // The portal chooses the source after permission. These dimensions are the
     // initial encode ceiling; PipeWire frames supply the actual source size.
     return {{0, "Choose a screen or window (portal)", 1920, 1080, true, 60}};

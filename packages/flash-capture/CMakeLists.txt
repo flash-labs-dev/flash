@@ -52,7 +52,7 @@ if(WIN32)
 
 elseif(UNIX AND NOT APPLE)
   find_package(PkgConfig REQUIRED)
-  pkg_check_modules(LINUX_MEDIA REQUIRED IMPORTED_TARGET libpipewire-0.3 gio-2.0 gio-unix-2.0)
+  pkg_check_modules(LINUX_MEDIA REQUIRED IMPORTED_TARGET xcb xcb-randr libpipewire-0.3 gio-2.0 gio-unix-2.0)
   find_package(Threads REQUIRED)
   set(PLATFORM_LIBS PkgConfig::LINUX_MEDIA Threads::Threads)
 
@@ -220,6 +220,10 @@ if(WIN32)
   if(FLASH_CPPWINRT)
     target_include_directories(flash_voice_calibrate PRIVATE "${FLASH_CPPWINRT}")
   endif()
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  flash_add_test(flash_x11_test test/x11_test.cpp)
 endif()
 
 # One target for every self-check, so a test run cannot quietly grade last
