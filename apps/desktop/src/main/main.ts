@@ -2003,6 +2003,11 @@ function createWindow() {
     icon: resource('assets/icon-512.png', 'assets/icon-512.png'),
   })
   const window = mainWindow
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', (event, url) => {
+    // The dev server reloads the page it is already on.
+    if (url !== window.webContents.getURL()) event.preventDefault()
+  })
 
   if (process.env.NODE_ENV === 'development') {
     mainWindow.loadURL('http://localhost:5173')

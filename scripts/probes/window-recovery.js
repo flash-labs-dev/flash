@@ -26,6 +26,8 @@ class FakeWindow extends EventEmitter {
     this.sent = []
     this.webContents.send = (...args) => this.sent.push(args)
     this.webContents.reload = () => { this.reloads++ }
+    this.webContents.getURL = () => 'file:///app/index.html'
+    this.webContents.setWindowOpenHandler = handler => { this.openHandler = handler }
     this.reloads = 0
     windows.push(this)
   }
@@ -58,6 +60,14 @@ runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptT
 
 context.showMain()
 const first = windows[0]
+assert.equal(first.openHandler().action, 'deny')
+const navigate = url => {
+  let blocked = false
+  first.webContents.emit('will-navigate', { preventDefault: () => { blocked = true } }, url)
+  return blocked
+}
+assert.equal(navigate('https://example.com/'), true, 'the window must not leave the app')
+assert.equal(navigate('file:///app/index.html'), false, 'reloading the app page stays allowed')
 first.webContents.emit('did-finish-load')
 assert.equal(context.state().rendererReady, true)
 first.webContents.emit('render-process-gone', {}, { reason: 'crashed' })
